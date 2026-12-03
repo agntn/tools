@@ -46,7 +46,7 @@ catalogs:
     ufo: 1.6.4
   dev:
     "@agntn/ox": 0.1.0
-    "@earendil-works/pi-coding-agent": 1.0.4
+    "@earendil-works/pi-coding-agent": 1.7.0
     "@iconify-json/lucide": 1.2.157
     "@iconify-json/simple-icons": 1.2.103
     "@iconify-json/vscode-icons": 1.2.99
