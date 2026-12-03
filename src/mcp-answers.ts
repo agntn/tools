@@ -174,11 +174,11 @@ function answer(tool: ToolDefinition, result: ToolResult): CallToolResult {
     content: result.content,
     ...(result.isError === undefined ? {} : { isError: result.isError }),
   };
-  const checked = result.isError === true ? undefined : checkDetails(tool, result.details);
+  const checked = result.isError === true ? undefined : checkDetails(tool, result);
   if (checked === undefined) return content;
-  return checked.ok
-    ? { ...content, structuredContent: checked.value }
-    : errorResult(...checked.lines);
+  if (checked.ok) return { ...content, structuredContent: checked.value };
+  const failure = errorResult(...checked.lines);
+  return { ...failure, content: [...failure.content, ...checked.kept] };
 }
 
 /** The form a question goes out as: MCP's own, or ChatGPT's, whose fields ride in `_meta`. */

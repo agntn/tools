@@ -129,6 +129,26 @@ const count = defineTool({
   },
 });
 
+/* A write that ran, then named its detail wrong. */
+const created = defineTool({
+  name: "demo_create",
+  title: "Demo Create",
+  description: "Create a record.",
+  output: Type.Object({ id: Type.Integer() }),
+  effect: "write",
+  input: Type.Object({}),
+  execute: (): ToolResult<{ ID: number }> => ({
+    content: [{ type: "text", text: "created 7" }],
+    details: { ID: 7 },
+  }),
+});
+
+const CREATED_LINES = [
+  "demo_create returned details that don't match its output schema",
+  "at /: must have required properties id",
+  "demo_create already ran, so don't retry it. Its own answer follows.",
+].join("\n");
+
 /* A second provider's failure on top, the first one's kept as its cause, key still in the URL. */
 const fallback = defineTool({
   name: "demo_fallback",
@@ -1405,6 +1425,25 @@ describe("MCP adapter", () => {
     }
   });
 
+  it("keeps a write's answer when its details break the schema", async () => {
+    const client = await mcpClient([created]);
+    expect(await client.callTool({ name: "demo_create", arguments: {} })).toEqual({
+      content: [
+        { type: "text", text: CREATED_LINES },
+        { type: "text", text: "created 7" },
+      ],
+      isError: true,
+    });
+  });
+
+  it("promises no answer when a write that ran returned none", async () => {
+    const silent = { ...created, execute: () => ({ content: [], details: { ID: 7 } }) };
+    expect(await callTool({ name: "demo" }, [silent], "demo_create")).toEqual({
+      content: [{ type: "text", text: CREATED_LINES.replace(" Its own answer follows.", "") }],
+      isError: true,
+    });
+  });
+
   it("treats prototype names as unknown tools", async () => {
     const client = await mcpClient();
     expect(await client.callTool({ name: "toString", arguments: {} })).toEqual({
@@ -2504,6 +2543,21 @@ describe("Pi adapter", () => {
       expect(await counted({ failures: "return" }).run("drift")).toEqual({
         content: [{ type: "text", text: lines }],
         details: { word: "drift", letters: "five" },
+        isError: true,
+      });
+    });
+
+    it("keeps a write's answer when its details break the schema", async () => {
+      const registered: PiToolDefinition[] = [];
+      const pi = { registerTool: (definition: PiToolDefinition) => registered.push(definition) };
+      registerPiTools(pi as unknown as PiExtensionAPI, [created], { failures: "return" });
+      const result = await registered[0]?.execute("call-1", {}, undefined, undefined, {} as never);
+      expect(result).toEqual({
+        content: [
+          { type: "text", text: CREATED_LINES },
+          { type: "text", text: "created 7" },
+        ],
+        details: { ID: 7 },
         isError: true,
       });
     });
