@@ -61,6 +61,7 @@ export interface Run {
 
 /**
  * Cuts one line of runs into rows no wider than `width` cells, each piece keeping its style.
+ * A character wider than the whole row becomes `…`.
  *
  * @param runs - Line without escapes or line breaks.
  * @param width - Cells per row.
@@ -72,8 +73,10 @@ export function wrapRuns(runs: readonly Run[], width: number): Run[][] {
   let used = 0;
   graphemes ??= new Intl.Segmenter();
   for (const { text, style } of runs) {
-    for (const { segment } of graphemes.segment(text)) {
-      const size = graphemeCells(segment);
+    for (const cut of graphemes.segment(text)) {
+      const cells = graphemeCells(cut.segment);
+      const segment = cells > width ? "…" : cut.segment;
+      const size = cells > width ? 1 : cells;
       if (used > 0 && used + size > width) {
         rows.push(row);
         row = [];

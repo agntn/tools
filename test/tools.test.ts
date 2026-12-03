@@ -2299,8 +2299,11 @@ describe("OMP adapter", () => {
       "<accent>[read]</accent>",
       ...["abcdef 日本x", "   z"].map((row) => `<toolOutput>${row}</toolOutput>`),
     ]);
-    expect(drawAnswer("日本語", false, false, 1).slice(-3)).toEqual(
+    expect(drawAnswer("日本語", false, false, 2).slice(-3)).toEqual(
       ["日", "本", "語"].map((row) => `<toolOutput>${row}</toolOutput>`),
+    );
+    expect(drawAnswer("日x", false, false, 1).slice(-2)).toEqual(
+      ["…", "x"].map((row) => `<toolOutput>${row}</toolOutput>`),
     );
   });
 
