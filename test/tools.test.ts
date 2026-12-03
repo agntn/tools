@@ -2247,6 +2247,10 @@ describe("OMP adapter", () => {
     expect(rows(call)).toEqual([
       "<muted>[status.pending]</muted> <accent>Demo Echo</accent>: <muted>hi FAKE</muted>",
     ]);
+    expect(rows(call, 20)).toEqual([
+      "<muted>[status.pending]</muted> <accent>Dem</accent>",
+      "<accent>o Echo</accent>: <muted>hi FAKE</muted>",
+    ]);
   });
 
   /* Draws a finished `demo_echo` row the way OMP asks for it. */
@@ -2288,11 +2292,16 @@ describe("OMP adapter", () => {
     ]);
   });
 
-  it("wraps a long answer line to the width OMP asks for, wide characters whole", () => {
-    expect(drawAnswer("abcdef 日本x\tz", false, false, 4)).toEqual([
-      status,
-      ...["abcd", "ef ", "日本", "x   ", "z"].map((row) => `<toolOutput>${row}</toolOutput>`),
+  it("wraps every row to the width OMP asks for, wide characters whole", () => {
+    expect(drawAnswer("abcdef 日本x\tz", false, false, 12)).toEqual([
+      "<success>[status.done</success>",
+      "<success>]</success> <accent>Demo Echo</accent> ",
+      "<accent>[read]</accent>",
+      ...["abcdef 日本x", "   z"].map((row) => `<toolOutput>${row}</toolOutput>`),
     ]);
+    expect(drawAnswer("日本語", false, false, 1).slice(-3)).toEqual(
+      ["日", "本", "語"].map((row) => `<toolOutput>${row}</toolOutput>`),
+    );
   });
 
   it("shows four lines collapsed, counts the rest and shows all of them expanded", () => {

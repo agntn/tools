@@ -14,7 +14,7 @@ import type {
 } from "@oh-my-pi/pi-coding-agent";
 
 import { throwWithCauses } from "./causes.ts";
-import { wrapLine } from "./cells.ts";
+import { wrapRuns } from "./cells.ts";
 import { sanitizeText } from "./escapes.ts";
 import {
   indexTools,
@@ -117,23 +117,74 @@ export function registerOmpTools(
       renderCall(args, renderOptions, theme): Component {
         if (renderers?.renderCall) return renderers.renderCall(args, renderOptions, theme);
         const summary = renderers?.describeCall ? sanitizeLine(renderers.describeCall(args)) : "";
-        const title = theme.fg("accent", sanitizeLine(tool.title));
-        const line = `${callIcon(renderOptions, theme)} ${title}${summary ? `: ${theme.fg("muted", summary)}` : ""}`;
-        return { render: () => [line] };
+        const line: Run[] = [...callIcon(renderOptions, theme), " ", accent(tool.title)];
+        if (summary) line.push(": ", { text: summary, style: "muted" });
+        return rows(theme, [line]);
       },
       renderResult(result, renderOptions, theme, args): Component {
         if (renderers?.renderResult)
           return renderers.renderResult(result, renderOptions, theme, args);
-        if (renderOptions.isPartial) {
-          const line = progressLine(tool, result, renderOptions, theme);
-          return { render: () => [line] };
-        }
+        if (renderOptions.isPartial)
+          return rows(theme, [progressLine(tool, result, renderOptions, theme)]);
         const facts = result.isError ? [] : (renderers?.describeResult?.(result) ?? []);
-        const status = `${statusLine(tool, result, theme)}${dimFacts(facts, theme)}`;
-        return answerRows(status, answerLines(result, renderOptions.expanded), theme);
+        const status = [...statusLine(tool, result, theme), ...dimFacts(facts, theme)];
+        return rows(theme, [status, ...answerLines(result, renderOptions.expanded)]);
       },
     });
   }
+}
+
+/** One piece of a row: plain text, or text with the theme color it's drawn in. */
+type Run = string | { readonly text: string; readonly style: string };
+
+/**
+ * Rows OMP draws as they are, each line wrapped to the width it asks for.
+ *
+ * @param theme - Host theme.
+ * @param lines - Lines of runs.
+ * @returns {Component} Rows, wrapped once per width.
+ */
+function rows(theme: Theme, lines: readonly (readonly Run[])[]): Component {
+  let drawn = { width: Number.NaN, rows: [] as readonly string[] };
+  return {
+    render(width) {
+      if (drawn.width === width) return drawn.rows;
+      const wrapped = lines.flatMap((line) =>
+        wrapRuns(line.map(runOf), Math.max(1, width)).map((row) =>
+          row.map((run) => paint(theme, run)).join(""),
+        ),
+      );
+      drawn = { width, rows: wrapped };
+      return drawn.rows;
+    },
+  };
+}
+
+/**
+ * @param run - Plain text or a styled run.
+ * @returns {{ text: string; style?: string }} The run as {@link wrapRuns} takes it.
+ */
+function runOf(run: Run): { readonly text: string; readonly style?: string } {
+  return typeof run === "string" ? { text: run } : run;
+}
+
+/**
+ * @param theme - Host theme.
+ * @param run - Piece of a wrapped row.
+ * @returns {string} The text in its color.
+ */
+function paint(theme: Theme, run: Readonly<{ text: string; style?: string }>): string {
+  return run.style === undefined
+    ? run.text
+    : theme.fg(run.style as Parameters<Theme["fg"]>[0], run.text);
+}
+
+/**
+ * @param text - Title or other value from the definition.
+ * @returns {Run} It sanitized, in the accent color.
+ */
+function accent(text: unknown): Run {
+  return { text: sanitizeLine(text), style: "accent" };
 }
 
 /**
@@ -143,19 +194,20 @@ export function registerOmpTools(
  * @param result - Partial result from `onUpdate`.
  * @param options - Render options from the host.
  * @param theme - Host theme.
- * @returns {string} The styled line.
+ * @returns {Run[]} The line.
  */
 function progressLine(
   tool: ToolDefinition,
   result: Readonly<{ content: readonly Readonly<{ type: string; text?: string }>[] }>,
   options: ToolRenderResultOptions,
   theme: Theme,
-): string {
+): Run[] {
   const message = sanitizeLine(
     result.content.findLast((block) => block.type === "text")?.text ?? "",
   );
-  const title = theme.fg("accent", sanitizeLine(tool.title));
-  return `${callIcon(options, theme)} ${title}${message ? ` ${theme.fg("dim", message)}` : ""}`;
+  const line: Run[] = [...callIcon(options, theme), " ", accent(tool.title)];
+  if (message) line.push(" ", { text: message, style: "dim" });
+  return line;
 }
 
 /**
@@ -164,64 +216,38 @@ function progressLine(
  * @param tool - Tool that was called.
  * @param result - Its result.
  * @param theme - Host theme.
- * @returns {string} The styled line, without the facts.
+ * @returns {Run[]} The line, without the facts.
  */
-function statusLine(tool: ToolDefinition, result: OmpResultView, theme: Theme): string {
+function statusLine(tool: ToolDefinition, result: OmpResultView, theme: Theme): Run[] {
   const icon = result.isError
-    ? styledGlyph(theme, "status.error", "error")
-    : styledGlyph(theme, "status.done", "success");
+    ? glyph(theme, "status.error", "error")
+    : glyph(theme, "status.done", "success");
   const table = glyphs(theme);
   const tier = `${table.symbol("format.bracketLeft")}${APPROVAL[tool.effect]}${table.symbol("format.bracketRight")}`;
-  return `${icon} ${theme.fg("accent", sanitizeLine(tool.title))} ${theme.fg("accent", tier)}`;
-}
-
-/** What the model got, shown to the person too. Collapsed, the last entry counts what's cut. */
-interface AnswerLines {
-  readonly shown: readonly string[];
-  readonly hidden: number;
+  return [icon, " ", accent(tool.title), " ", { text: tier, style: "accent" }];
 }
 
 /**
- * The sanitized answer lines a row shows.
+ * What the model got, shown to the person too. Collapsed, it counts what's cut.
  *
  * @param result - Text blocks of the result.
  * @param expanded - Whether the host shows the whole row.
- * @returns {AnswerLines} The lines to show and how many stay out.
+ * @returns {Run[][]} The sanitized lines, or none for a result without text.
  */
 function answerLines(
   result: Readonly<{ content: readonly Readonly<{ type: string; text?: string }>[] }>,
   expanded: boolean,
-): AnswerLines {
+): Run[][] {
   const text = result.content
     .flatMap((block) => (block.type === "text" && block.text ? [block.text] : []))
     .join("\n");
   const lines = sanitizeText(text).replaceAll("\t", "   ").trimEnd().split("\n");
-  if (lines.join("") === "") return { shown: [], hidden: 0 };
+  if (lines.join("") === "") return [];
   const shown = expanded ? lines : lines.slice(0, COLLAPSED_LINES);
-  return { shown, hidden: lines.length - shown.length };
-}
-
-/**
- * The status line over the answer, each answer line wrapped to the width OMP asks for.
- *
- * @param status - Styled status line.
- * @param answer - Lines from {@link answerLines}.
- * @param theme - Host theme.
- * @returns {Component} Rows OMP draws as they are.
- */
-function answerRows(status: string, answer: AnswerLines, theme: Theme): Component {
-  const more = answer.hidden > 0 ? [theme.fg("dim", `… ${answer.hidden} more lines`)] : [];
-  let drawn = { width: Number.NaN, rows: [] as readonly string[] };
-  return {
-    render(width) {
-      if (drawn.width === width) return drawn.rows;
-      const body = answer.shown.flatMap((line) =>
-        wrapLine(line, Math.max(1, width)).map((row) => theme.fg("toolOutput", row)),
-      );
-      drawn = { width, rows: [status, ...body, ...more] };
-      return drawn.rows;
-    },
-  };
+  const body: Run[][] = shown.map((line) => [{ text: line, style: "toolOutput" }]);
+  const hidden = lines.length - shown.length;
+  if (hidden > 0) body.push([{ text: `… ${hidden} more lines`, style: "dim" }]);
+  return body;
 }
 
 /**
@@ -229,11 +255,12 @@ function answerRows(status: string, answer: AnswerLines, theme: Theme): Componen
  *
  * @param facts - Facts as the renderer gave them.
  * @param theme - Host theme.
- * @returns {string} The facts with a leading space, or nothing.
+ * @returns {Run[]} The facts with a leading space, or nothing.
  */
-function dimFacts(facts: readonly unknown[], theme: Theme): string {
+function dimFacts(facts: readonly unknown[], theme: Theme): Run[] {
   const shown = facts.map(sanitizeLine).filter(Boolean);
-  return shown.length > 0 ? ` ${theme.fg("dim", shown.join(glyphs(theme).symbol("sep.dot")))}` : "";
+  if (shown.length === 0) return [];
+  return [" ", { text: shown.join(glyphs(theme).symbol("sep.dot")), style: "dim" }];
 }
 
 /**
@@ -248,11 +275,11 @@ function glyphs(theme: Theme): ThemeGlyphs {
 /**
  * @param theme - Host theme.
  * @param key - Symbol key, as `status.done`.
- * @param color - Theme color to draw it in.
- * @returns {string} The glyph in that color.
+ * @param style - Theme color to draw it in.
+ * @returns {Run} The glyph in that color.
  */
-function styledGlyph(theme: Theme, key: string, color: Parameters<Theme["fg"]>[0]): string {
-  return theme.fg(color, glyphs(theme).symbol(key));
+function glyph(theme: Theme, key: string, style: string): Run {
+  return { text: glyphs(theme).symbol(key), style };
 }
 
 /**
@@ -260,14 +287,12 @@ function styledGlyph(theme: Theme, key: string, color: Parameters<Theme["fg"]>[0
  *
  * @param options - Render options from the host.
  * @param theme - Host theme.
- * @returns {string} The styled icon.
+ * @returns {Run[]} The icon.
  */
-function callIcon(options: ToolRenderResultOptions, theme: Theme): string {
-  if (!options.isPartial) return styledGlyph(theme, "status.done", "success");
-  if (options.spinnerFrame === undefined) return styledGlyph(theme, "status.pending", "muted");
+function callIcon(options: ToolRenderResultOptions, theme: Theme): Run[] {
+  if (!options.isPartial) return [glyph(theme, "status.done", "success")];
+  if (options.spinnerFrame === undefined) return [glyph(theme, "status.pending", "muted")];
   const { spinnerFrames } = glyphs(theme);
-  return (
-    spinnerFrames[options.spinnerFrame % spinnerFrames.length] ??
-    styledGlyph(theme, "status.running", "accent")
-  );
+  const frame = spinnerFrames[options.spinnerFrame % spinnerFrames.length];
+  return [frame ?? glyph(theme, "status.running", "accent")];
 }

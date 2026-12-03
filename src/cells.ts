@@ -53,27 +53,38 @@ export function fitLine(text: string, room: number): { text: string; cells: numb
   return { text: fitted, cells: used };
 }
 
+/** A piece of one line in one style; `style` is opaque here. */
+export interface Run {
+  readonly text: string;
+  readonly style?: string;
+}
+
 /**
- * Cuts one line into rows no wider than `width` cells.
+ * Cuts one line of runs into rows no wider than `width` cells, each piece keeping its style.
  *
- * @param text - Line without escapes or line breaks.
+ * @param runs - Line without escapes or line breaks.
  * @param width - Cells per row.
- * @returns {string[]} The rows, at least one.
+ * @returns {Run[][]} The rows, at least one.
  */
-export function wrapLine(text: string, width: number): string[] {
-  const rows: string[] = [];
-  let row = "";
+export function wrapRuns(runs: readonly Run[], width: number): Run[][] {
+  const rows: Run[][] = [];
+  let row: Run[] = [];
   let used = 0;
   graphemes ??= new Intl.Segmenter();
-  for (const { segment } of graphemes.segment(text)) {
-    const size = graphemeCells(segment);
-    if (row !== "" && used + size > width) {
-      rows.push(row);
-      row = "";
-      used = 0;
+  for (const { text, style } of runs) {
+    for (const { segment } of graphemes.segment(text)) {
+      const size = graphemeCells(segment);
+      if (used > 0 && used + size > width) {
+        rows.push(row);
+        row = [];
+        used = 0;
+      }
+      const last = row.at(-1);
+      if (last?.style === style && last !== undefined)
+        row[row.length - 1] = { text: last.text + segment, style };
+      else row.push({ text: segment, style });
+      used += size;
     }
-    row += segment;
-    used += size;
   }
   rows.push(row);
   return rows;
