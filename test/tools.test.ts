@@ -1436,6 +1436,14 @@ describe("MCP adapter", () => {
     });
   });
 
+  it("promises no answer when a write that ran returned none", async () => {
+    const silent = { ...created, execute: () => ({ content: [], details: { ID: 7 } }) };
+    expect(await callTool({ name: "demo" }, [silent], "demo_create")).toEqual({
+      content: [{ type: "text", text: CREATED_LINES.replace(" Its own answer follows.", "") }],
+      isError: true,
+    });
+  });
+
   it("treats prototype names as unknown tools", async () => {
     const client = await mcpClient();
     expect(await client.callTool({ name: "toString", arguments: {} })).toEqual({

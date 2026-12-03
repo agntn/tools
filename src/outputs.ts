@@ -30,6 +30,7 @@ export function checkDetails(tool: ToolDefinition, result: ToolResult): DetailsC
     return { ok: true, value: details as Record<string, unknown> };
   }
   const ran = !toolHints(tool).idempotentHint;
+  const follows = result.content.length > 0 ? " Its own answer follows." : "";
   return {
     ok: false,
     lines: [
@@ -37,7 +38,7 @@ export function checkDetails(tool: ToolDefinition, result: ToolResult): DetailsC
       ...[...Value.Errors(output, details)].map(
         (failure) => `at ${failure.instancePath || "/"}: ${failure.message}`,
       ),
-      ...(ran ? [`${tool.name} already ran, so don't retry it. Its own answer follows.`] : []),
+      ...(ran ? [`${tool.name} already ran, so don't retry it.${follows}`] : []),
     ],
     kept: ran ? result.content : [],
   };
