@@ -719,26 +719,34 @@ function scanWords(
   options: Readonly<Record<string, Field | "json">>,
 ): { dashed: number[]; plain: number } {
   const dashed: number[] = [];
+  const flagged = new Set<string>();
   let plain = 0;
   for (let index = 0; index < rawArgs.length; index++) {
     const word = rawArgs[index] ?? "";
-    if (word === "--") return { dashed, plain: plain + rawArgs.length - index - 1 };
+    if (word === "--") return { dashed, plain: plain + flagged.size + rawArgs.length - index - 1 };
     const kind = wordKind(word, options);
+    const key = positionalKey(word, options);
     if (kind === "text") dashed.push(index);
-    else if (kind === "plain" || fillsPositional(word, options)) plain++;
+    else if (kind === "plain") plain++;
+    else if (key !== undefined) flagged.add(key);
     if (kind === "valued") index++;
   }
-  return { dashed, plain };
+  return { dashed, plain: plain + flagged.size };
 }
 
 /**
+ * A list's flag given twice still fills one positional.
+ *
  * @param word - One word before `--`.
  * @param options - Option fields by flag, and `--json` when the command takes it.
- * @returns {boolean} Whether it sets a positional through a flag.
+ * @returns {string | undefined} The positional it sets through a flag, if any.
  */
-function fillsPositional(word: string, options: Readonly<Record<string, Field | "json">>): boolean {
+function positionalKey(
+  word: string,
+  options: Readonly<Record<string, Field | "json">>,
+): string | undefined {
   const field = word.startsWith("--") ? longField(word.slice(2), options) : undefined;
-  return typeof field === "object" && field.positional;
+  return typeof field === "object" && field.positional ? field.key : undefined;
 }
 
 /**

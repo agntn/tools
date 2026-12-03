@@ -1410,6 +1410,30 @@ describe("CLI flag aliases", () => {
     );
   });
 
+  it("counts a list positional set by its flag twice as one place", async () => {
+    const tags = defineTool({
+      name: "chains_list",
+      title: "List chains",
+      description: "List chains.",
+      effect: "read",
+      input: Type.Object(
+        { family: Type.Optional(Type.Array(Type.String())), query: Type.Optional(Type.String()) },
+        { additionalProperties: false },
+      ),
+      cli: { positional: ["family", "query"], flags: { family: ["type"] } },
+      execute: (input) => ({
+        content: [{ type: "text", text: JSON.stringify(input) }],
+        details: null,
+      }),
+    });
+    expect((await run(["list", "--type", "a", "--type", "b", "-5"], cli(tags))).stdout).toBe(
+      '{"family":["a","b"],"query":"-5"}\n',
+    );
+    expect((await run(["list", "--type", "a", "--type", "b", "x", "-5"], cli(tags))).stderr).toBe(
+      'Invalid arguments: unknown option "-5"; takes --json\n',
+    );
+  });
+
   it("keeps old names on options and booleans", async () => {
     expect(await stdout(["list", "--source", "osm", "--strict"])).toBe(
       '{"provider":"osm","exact":true}\n',
