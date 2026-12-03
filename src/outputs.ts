@@ -2,26 +2,34 @@
 
 import { Value } from "typebox/value";
 
-import type { ToolDefinition } from "./index.ts";
+import { toolHints } from "./hints.ts";
+import type { ToolContent, ToolDefinition, ToolResult } from "./index.ts";
 
 /** The details as data, or the lines that say why they can't go out as data. */
 export type DetailsCheck =
   | { readonly ok: true; readonly value: Record<string, unknown> }
-  | { readonly ok: false; readonly lines: readonly string[] };
+  | {
+      readonly ok: false;
+      readonly lines: readonly string[];
+      /** The tool's own answer, kept when a retry would repeat the call. */
+      readonly kept: readonly ToolContent[];
+    };
 
 /**
  * Details checked against `output`, so no host gets data lying about its shape.
  *
  * @param tool - Tool that answered.
- * @param details - The details of a successful result.
- * @returns {DetailsCheck | undefined} The details or the failure lines; nothing without `output`.
+ * @param result - Its successful result.
+ * @returns {DetailsCheck | undefined} The details or the failure; nothing without `output`.
  */
-export function checkDetails(tool: ToolDefinition, details: unknown): DetailsCheck | undefined {
+export function checkDetails(tool: ToolDefinition, result: ToolResult): DetailsCheck | undefined {
   const { output } = tool;
+  const { details } = result;
   if (output === undefined) return undefined;
   if (Value.Check(output, details)) {
     return { ok: true, value: details as Record<string, unknown> };
   }
+  const ran = !toolHints(tool).idempotentHint;
   return {
     ok: false,
     lines: [
@@ -29,6 +37,8 @@ export function checkDetails(tool: ToolDefinition, details: unknown): DetailsChe
       ...[...Value.Errors(output, details)].map(
         (failure) => `at ${failure.instancePath || "/"}: ${failure.message}`,
       ),
+      ...(ran ? [`${tool.name} already ran, so don't retry it. Its own answer follows.`] : []),
     ],
+    kept: ran ? result.content : [],
   };
 }

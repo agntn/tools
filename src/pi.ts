@@ -171,11 +171,12 @@ export function registerPiTools(
  * @returns {AgentToolResult<unknown>} The result, or an `isError` one on a schema mismatch.
  */
 function structured(tool: ToolDefinition, result: ToolResult): AgentToolResult<unknown> {
-  const checked = result.isError === true ? undefined : checkDetails(tool, result.details);
+  const checked = result.isError === true ? undefined : checkDetails(tool, result);
   if (checked === undefined) return result;
   if (checked.ok) return { ...result, structuredContent: checked.value as PiStructured };
   const text = checked.lines.map(sanitizeLine).join("\n");
-  return { content: [{ type: "text", text }], details: result.details, isError: true };
+  const content = [{ type: "text" as const, text }, ...checked.kept];
+  return { content, details: result.details, isError: true };
 }
 
 /**
