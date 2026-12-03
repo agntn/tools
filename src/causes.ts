@@ -5,7 +5,8 @@
  * so there the lines ride in the message itself.
  */
 
-import { sanitizeLine, ToolInputError } from "./index.ts";
+import { sanitizeLine } from "./escapes.ts";
+import { ToolInputError } from "./failures.ts";
 
 /** How far down `cause` an answer reads, and how long one of its lines may run. */
 const CAUSE_DEPTH = 5;
@@ -59,10 +60,10 @@ function nextCause(error: unknown): unknown {
  * The line a cause gets: its message cut to {@link CAUSE_LENGTH} characters, credentials gone.
  * A package hides keys in the message it throws; nobody checked the raw error underneath.
  *
- * @param cause - One level of the chain.
- * @returns {string} Its text, empty when it has none worth a line.
+ * @param cause - One level of the chain, an `Error` or a string.
+ * @returns {string} Its text without `caused by: `, empty when it has none worth a line.
  */
-function causeText(cause: unknown): string {
+export function causeText(cause: unknown): string {
   let text = "";
   if (cause instanceof Error) text = cause.message;
   else if (typeof cause === "string") text = cause;

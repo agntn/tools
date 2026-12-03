@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import {
   Client,
@@ -33,6 +33,7 @@ import { toAiTool, toAiTools, type AiToolOutput } from "../src/ai.ts";
 import { causeLines, throwWithCauses } from "../src/causes.ts";
 import { ESCAPE_SEQUENCE, stripEscapes } from "../src/escapes.ts";
 import {
+  causeText,
   defineTool,
   indexTools,
   sanitizeLine,
@@ -470,6 +471,26 @@ describe("portability", () => {
     expect(source).not.toMatch(/from "node:/);
   });
 
+  it("keeps src/ free of import cycles", () => {
+    const dir = new URL("../src/", import.meta.url);
+    const edges = new Map<string, string[]>();
+    for (const file of readdirSync(dir).filter((name) => name.endsWith(".ts"))) {
+      const source = readFileSync(new URL(file, dir), "utf8");
+      const imports = source.matchAll(/^(?:import|export)(?! type)[^;]*?from "\.\/([^"]+)"/gm);
+      edges.set(
+        file,
+        [...imports].map(([, target = ""]) => target),
+      );
+    }
+    const cycles: string[] = [];
+    const visit = (file: string, path: readonly string[]): void => {
+      if (path.includes(file)) cycles.push([...path.slice(path.indexOf(file)), file].join(" -> "));
+      else for (const next of edges.get(file) ?? []) visit(next, [...path, file]);
+    };
+    for (const file of edges.keys()) visit(file, []);
+    expect(cycles).toEqual([]);
+  });
+
   it("keeps MCP SDK types out of src/toolkit.ts, whose consumers run SDK v1", () => {
     const source = readFileSync(new URL("../src/toolkit.ts", import.meta.url), "utf8");
     expect(source).not.toMatch(/@modelcontextprotocol/);
@@ -641,6 +662,25 @@ describe("cause lines for a host that reads only the message", () => {
     expect(causeLines(new Error("refused by peer", { cause: redacted }))).toEqual([
       "caused by: refused ...",
     ]);
+  });
+});
+
+describe("causeText from the root", () => {
+  it("scrubs one cause like a caused by line, without the prefix", () => {
+    const cause = new Error("HTTP 502 from https://a.example/v3/key?apikey=s3cret");
+    expect(causeText(cause)).toBe("HTTP 502 from https://a.example/REDACTED");
+    expect(causeLines(new Error("top", { cause }))).toEqual([`caused by: ${causeText(cause)}`]);
+    expect(causeText(new SyntaxError(`"{"key":"s3cret"}" is not valid JSON`))).toBe(
+      "input is not valid JSON",
+    );
+    expect(causeText("token=s3cret\nnext line")).toBe("token=REDACTED");
+    expect(causeText(`refused ${"y".repeat(400)}`)).toBe(`refused ${"y".repeat(292)}...`);
+  });
+
+  it("answers an empty string for a cause with no text", () => {
+    expect(causeText({ message: "not an Error" })).toBe("");
+    expect(causeText(undefined)).toBe("");
+    expect(causeText(new Error(""))).toBe("");
   });
 });
 
