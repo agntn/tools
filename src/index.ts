@@ -30,6 +30,7 @@ import { Value } from "typebox/value";
 import { stripEscapes } from "./escapes.ts";
 import { problemText } from "./failures.ts";
 
+export { causeText } from "./causes.ts";
 export { sanitizeText } from "./escapes.ts";
 export { lazy } from "./lazy.ts";
 
