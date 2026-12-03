@@ -1,21 +1,20 @@
 /**
  * OMP adapter: registers {@link ToolDefinition}s on an OMP `ExtensionAPI`.
  *
- * Only types come from `@oh-my-pi/pi-coding-agent`. Compiled OMP injects the
- * package root into the extension file itself, not into its dependencies, so
- * the extension passes the host `Text` component in.
+ * Only types come from `@oh-my-pi/pi-coding-agent`. Rows are drawn here as plain
+ * `{ render(width) }` objects, the one shape every OMP from 18 on draws.
  */
 
 import type {
   AgentToolResult,
   ExtensionAPI,
-  Text as HostText,
   Theme,
   ToolDefinition as OmpToolDefinition,
   ToolRenderResultOptions,
 } from "@oh-my-pi/pi-coding-agent";
 
 import { throwWithCauses } from "./causes.ts";
+import { wrapLine } from "./cells.ts";
 import { sanitizeText } from "./escapes.ts";
 import {
   indexTools,
@@ -27,8 +26,13 @@ import {
 } from "./index.ts";
 import { hostContext } from "./updates.ts";
 
-type TextComponent = typeof HostText;
 type Component = ReturnType<NonNullable<OmpToolDefinition["renderCall"]>>;
+
+/** Glyphs a theme carries: on the theme itself before OMP 19.2, under `symbols` since. */
+interface ThemeGlyphs {
+  readonly symbol: (key: string) => string;
+  readonly spinnerFrames: readonly string[];
+}
 
 /** The part of a host result a renderer reads. */
 export interface OmpResultView {
@@ -49,8 +53,8 @@ export interface OmpRenderers {
 }
 
 export interface OmpToolOptions {
-  /** The host `Text` component, imported by the extension from the package root. */
-  readonly Text: TextComponent;
+  /** @deprecated Ignored. OMP 19.2 stopped exporting `Text`, so the adapter draws its own rows. */
+  readonly Text?: unknown;
   /** `"essential"` keeps every tool in OMP's top-level list. Left out, OMP hides them behind discovery. */
   readonly loadMode?: OmpToolDefinition["loadMode"];
   /** Status-line renderers by tool name. */
@@ -81,17 +85,16 @@ const APPROVAL: Record<ToolEffect, "read" | "write" | "exec"> = {
  *
  * @param pi - OMP extension API.
  * @param tools - Tools to register.
- * @param options - Host `Text`, optional load mode and renderers.
+ * @param options - Optional load mode and renderers.
  * @throws {ToolDefinitionError} When two tools share a name.
  */
 export function registerOmpTools(
   pi: ExtensionAPI,
   tools: readonly ToolDefinition[],
-  options: OmpToolOptions,
+  options: OmpToolOptions = {},
 ): void {
   indexTools(tools);
   const { Type } = pi.typebox;
-  const { Text } = options;
 
   for (const tool of tools) {
     const renderers = Object.hasOwn(options.renderers ?? {}, tool.name)
@@ -115,21 +118,19 @@ export function registerOmpTools(
         if (renderers?.renderCall) return renderers.renderCall(args, renderOptions, theme);
         const summary = renderers?.describeCall ? sanitizeLine(renderers.describeCall(args)) : "";
         const title = theme.fg("accent", sanitizeLine(tool.title));
-        return new Text(
-          `${callIcon(renderOptions, theme)} ${title}${summary ? `: ${theme.fg("muted", summary)}` : ""}`,
-          0,
-          0,
-        );
+        const line = `${callIcon(renderOptions, theme)} ${title}${summary ? `: ${theme.fg("muted", summary)}` : ""}`;
+        return { render: () => [line] };
       },
       renderResult(result, renderOptions, theme, args): Component {
         if (renderers?.renderResult)
           return renderers.renderResult(result, renderOptions, theme, args);
-        if (renderOptions.isPartial)
-          return new Text(progressLine(tool, result, renderOptions, theme), 0, 0);
+        if (renderOptions.isPartial) {
+          const line = progressLine(tool, result, renderOptions, theme);
+          return { render: () => [line] };
+        }
         const facts = result.isError ? [] : (renderers?.describeResult?.(result) ?? []);
         const status = `${statusLine(tool, result, theme)}${dimFacts(facts, theme)}`;
-        const answer = answerLines(result, renderOptions.expanded, theme);
-        return new Text(answer ? `${status}\n${answer}` : status, 0, 0);
+        return answerRows(status, answerLines(result, renderOptions.expanded), theme);
       },
     });
   }
@@ -167,36 +168,60 @@ function progressLine(
  */
 function statusLine(tool: ToolDefinition, result: OmpResultView, theme: Theme): string {
   const icon = result.isError
-    ? theme.styledSymbol("status.error", "error")
-    : theme.styledSymbol("status.done", "success");
-  const { bracketLeft, bracketRight } = theme.format;
-  const badge = theme.fg("accent", `${bracketLeft}${APPROVAL[tool.effect]}${bracketRight}`);
-  return `${icon} ${theme.fg("accent", sanitizeLine(tool.title))} ${badge}`;
+    ? styledGlyph(theme, "status.error", "error")
+    : styledGlyph(theme, "status.done", "success");
+  const table = glyphs(theme);
+  const tier = `${table.symbol("format.bracketLeft")}${APPROVAL[tool.effect]}${table.symbol("format.bracketRight")}`;
+  return `${icon} ${theme.fg("accent", sanitizeLine(tool.title))} ${theme.fg("accent", tier)}`;
+}
+
+/** What the model got, shown to the person too. Collapsed, the last entry counts what's cut. */
+interface AnswerLines {
+  readonly shown: readonly string[];
+  readonly hidden: number;
 }
 
 /**
- * What the model got, shown to the person too. Collapsed, it counts what's cut.
+ * The sanitized answer lines a row shows.
  *
  * @param result - Text blocks of the result.
  * @param expanded - Whether the host shows the whole row.
- * @param theme - Host theme.
- * @returns {string} The sanitized lines, or nothing for a result without text.
+ * @returns {AnswerLines} The lines to show and how many stay out.
  */
 function answerLines(
   result: Readonly<{ content: readonly Readonly<{ type: string; text?: string }>[] }>,
   expanded: boolean,
-  theme: Theme,
-): string {
+): AnswerLines {
   const text = result.content
     .flatMap((block) => (block.type === "text" && block.text ? [block.text] : []))
     .join("\n");
-  const lines = sanitizeText(text).trimEnd().split("\n");
-  if (lines.join("") === "") return "";
+  const lines = sanitizeText(text).replaceAll("\t", "   ").trimEnd().split("\n");
+  if (lines.join("") === "") return { shown: [], hidden: 0 };
   const shown = expanded ? lines : lines.slice(0, COLLAPSED_LINES);
-  const body = shown.map((line) => theme.fg("toolOutput", line));
-  const hidden = lines.length - shown.length;
-  if (hidden > 0) body.push(theme.fg("dim", `… ${hidden} more lines`));
-  return body.join("\n");
+  return { shown, hidden: lines.length - shown.length };
+}
+
+/**
+ * The status line over the answer, each answer line wrapped to the width OMP asks for.
+ *
+ * @param status - Styled status line.
+ * @param answer - Lines from {@link answerLines}.
+ * @param theme - Host theme.
+ * @returns {Component} Rows OMP draws as they are.
+ */
+function answerRows(status: string, answer: AnswerLines, theme: Theme): Component {
+  const more = answer.hidden > 0 ? [theme.fg("dim", `… ${answer.hidden} more lines`)] : [];
+  let drawn = { width: Number.NaN, rows: [] as readonly string[] };
+  return {
+    render(width) {
+      if (drawn.width === width) return drawn.rows;
+      const body = answer.shown.flatMap((line) =>
+        wrapLine(line, Math.max(1, width)).map((row) => theme.fg("toolOutput", row)),
+      );
+      drawn = { width, rows: [status, ...body, ...more] };
+      return drawn.rows;
+    },
+  };
 }
 
 /**
@@ -208,24 +233,41 @@ function answerLines(
  */
 function dimFacts(facts: readonly unknown[], theme: Theme): string {
   const shown = facts.map(sanitizeLine).filter(Boolean);
-  return shown.length > 0 ? ` ${theme.fg("dim", shown.join(theme.sep.dot))}` : "";
+  return shown.length > 0 ? ` ${theme.fg("dim", shown.join(glyphs(theme).symbol("sep.dot")))}` : "";
 }
 
 /**
- * Status icon for a call: pending, spinning or done.
- *
- * Drawn with the host theme on purpose: compiled OMP injects only the package
- * root, so importing `@oh-my-pi/pi-coding-agent/tui` would stop the extension.
+ * @param theme - Host theme.
+ * @returns {ThemeGlyphs} Where this OMP keeps the symbol table and spinner frames.
+ */
+function glyphs(theme: Theme): ThemeGlyphs {
+  const host = theme as unknown as ThemeGlyphs & { readonly symbols?: ThemeGlyphs };
+  return host.symbols ?? host;
+}
+
+/**
+ * @param theme - Host theme.
+ * @param key - Symbol key, as `status.done`.
+ * @param color - Theme color to draw it in.
+ * @returns {string} The glyph in that color.
+ */
+function styledGlyph(theme: Theme, key: string, color: Parameters<Theme["fg"]>[0]): string {
+  return theme.fg(color, glyphs(theme).symbol(key));
+}
+
+/**
+ * Status icon for a call: pending, spinning or done, drawn with the host theme.
  *
  * @param options - Render options from the host.
  * @param theme - Host theme.
  * @returns {string} The styled icon.
  */
 function callIcon(options: ToolRenderResultOptions, theme: Theme): string {
-  if (!options.isPartial) return theme.styledSymbol("status.done", "success");
-  if (options.spinnerFrame === undefined) return theme.styledSymbol("status.pending", "muted");
+  if (!options.isPartial) return styledGlyph(theme, "status.done", "success");
+  if (options.spinnerFrame === undefined) return styledGlyph(theme, "status.pending", "muted");
+  const { spinnerFrames } = glyphs(theme);
   return (
-    theme.spinnerFrames[options.spinnerFrame % theme.spinnerFrames.length] ??
-    theme.styledSymbol("status.running", "accent")
+    spinnerFrames[options.spinnerFrame % spinnerFrames.length] ??
+    styledGlyph(theme, "status.running", "accent")
   );
 }
