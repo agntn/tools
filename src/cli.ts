@@ -110,6 +110,8 @@ interface Field {
   readonly rest: boolean;
   /** Items of a `rest` array, where each word stays one item instead of joining the others. */
   readonly restItems: SchemaNode | undefined;
+  /** Items of a list of text, so each repeat of the flag adds one. */
+  readonly listItems: SchemaNode | undefined;
   readonly short: string | undefined;
   /** Long flags from the `flags` hint, left out of the help. */
   readonly aliases: readonly string[];
@@ -209,6 +211,16 @@ function textItems(schema: SchemaNode): SchemaNode | undefined {
   if (schema.type !== "array" || typeof items !== "object" || items === null) return undefined;
   if (Array.isArray(items)) return undefined;
   return unionBranches(items as SchemaNode).every(takesText) ? (items as SchemaNode) : undefined;
+}
+
+/**
+ * @param schema - Property schema.
+ * @returns {SchemaNode | undefined} The items of its list of text, a union's list included.
+ */
+function listItems(schema: SchemaNode): SchemaNode | undefined {
+  return unionBranches(schema)
+    .map((branch) => textItems(branch))
+    .find((items) => items !== undefined);
 }
 
 /**
@@ -324,6 +336,7 @@ function toolFields(tool: ToolDefinition): Field[] {
       plain: plain.includes(key),
       rest: rest.includes(key),
       restItems: rest.includes(key) ? textItems(properties[key] ?? {}) : undefined,
+      listItems: listItems(properties[key] ?? {}),
       short: ownEntry(short, key),
       aliases: ownEntry(aliases, key) ?? [],
       stdin: stdin.includes(key),
@@ -529,7 +542,7 @@ function fieldDescription(field: Field, values = ""): string {
 function valueHint(field: Field): string {
   if (field.kind === "enum") return (field.schema.enum as string[]).join("|");
   if (field.kind !== "json") return field.kind === "string" ? field.flag : field.kind;
-  const word = wordBranch(field.schema);
+  const word = wordBranch(field.schema) ?? field.listItems;
   if (word === undefined) return "json";
   return `${valueHint({ ...field, schema: word, kind: fieldKind(word) })}|json`;
 }
@@ -540,7 +553,8 @@ function valueHint(field: Field): string {
  * @returns {string} Its long spelling in the usage text.
  */
 function optionSpelling(field: Field, hint = valueHint(field)): string {
-  return field.kind === "boolean" ? `--[no-]${field.flag}` : `--${field.flag}=<${hint}>`;
+  if (field.kind === "boolean") return `--[no-]${field.flag}`;
+  return `--${field.flag}=<${hint}>${field.listItems === undefined ? "" : "..."}`;
 }
 
 /**
@@ -592,6 +606,7 @@ interface ParsedWords {
  * positional ({@link takeDashedText}); past that, an unknown option, a missing
  * value, a value given twice or a positional too many is a failure, never a
  * skipped word. A positional set by its flag leaves its place to the next one.
+ * Only a list of text takes its flag again, one item per word.
  *
  * @param rawArgs - Words after the command name.
  * @param fields - The command's fields.
@@ -638,7 +653,7 @@ function parseWords(
     const read = readOption(options, token, args[token.index] ?? "", Object.keys(values));
     if ("error" in read) misread.push(read.error);
     else if ("flag" in read) flags.add(read.flag);
-    else values[read.key] = read.value;
+    else values[read.key] = withRepeat(values[read.key], read.value);
   }
   const open = fields.filter((field) => !Object.hasOwn(values, field.key));
   const errors = [
@@ -704,26 +719,34 @@ function scanWords(
   options: Readonly<Record<string, Field | "json">>,
 ): { dashed: number[]; plain: number } {
   const dashed: number[] = [];
+  const flagged = new Set<string>();
   let plain = 0;
   for (let index = 0; index < rawArgs.length; index++) {
     const word = rawArgs[index] ?? "";
-    if (word === "--") return { dashed, plain: plain + rawArgs.length - index - 1 };
+    if (word === "--") return { dashed, plain: plain + flagged.size + rawArgs.length - index - 1 };
     const kind = wordKind(word, options);
+    const key = positionalKey(word, options);
     if (kind === "text") dashed.push(index);
-    else if (kind === "plain" || fillsPositional(word, options)) plain++;
+    else if (kind === "plain") plain++;
+    else if (key !== undefined) flagged.add(key);
     if (kind === "valued") index++;
   }
-  return { dashed, plain };
+  return { dashed, plain: plain + flagged.size };
 }
 
 /**
+ * A list's flag given twice still fills one positional.
+ *
  * @param word - One word before `--`.
  * @param options - Option fields by flag, and `--json` when the command takes it.
- * @returns {boolean} Whether it sets a positional through a flag.
+ * @returns {string | undefined} The positional it sets through a flag, if any.
  */
-function fillsPositional(word: string, options: Readonly<Record<string, Field | "json">>): boolean {
+function positionalKey(
+  word: string,
+  options: Readonly<Record<string, Field | "json">>,
+): string | undefined {
   const field = word.startsWith("--") ? longField(word.slice(2), options) : undefined;
-  return typeof field === "object" && field.positional;
+  return typeof field === "object" && field.positional ? field.key : undefined;
 }
 
 /**
@@ -962,10 +985,23 @@ function readOption(
       : { flag: field };
   }
   const flag = typedFlag(field, token);
-  const problem = optionProblem(field, token, seen.includes(field.key));
+  const again = seen.includes(field.key) && field.listItems === undefined;
+  const problem = optionProblem(field, token, again);
   if (problem !== undefined) return { error: `Invalid arguments: --${flag} ${problem}` };
   const value = field.kind === "boolean" ? token.rawName !== `--no-${flag}` : token.value;
   return { key: field.key, value: value ?? "" };
+}
+
+/**
+ * @param earlier - What an earlier word set for the property, if anything.
+ * @param value - This word's value.
+ * @returns {RawValue} The value, or every word so far once a list's flag comes back.
+ */
+function withRepeat(earlier: RawValue | undefined, value: string | boolean): RawValue {
+  if (earlier === undefined || typeof earlier === "boolean" || typeof value === "boolean") {
+    return value;
+  }
+  return [...(typeof earlier === "string" ? [earlier] : earlier), value];
 }
 
 /**
@@ -1118,7 +1154,7 @@ function jsonValue(schema: SchemaNode, word: string): { value: unknown } | { err
   } catch {
     parsed = undefined;
   }
-  if (wordBranch(schema) === undefined) return parsed ?? { error: "must be JSON" };
+  if (wordBranch(schema) === undefined) return listValue(schema, word, parsed);
   if (parsed !== undefined && (quotedJson(parsed.value) || Value.Check(schema, parsed.value))) {
     return parsed;
   }
@@ -1126,11 +1162,39 @@ function jsonValue(schema: SchemaNode, word: string): { value: unknown } | { err
 }
 
 /**
+ * Bracketed JSON and JSON the schema takes stay, any other word is a list of one.
+ *
+ * @param schema - Schema of an object, an array or a union of them.
+ * @param word - The word.
+ * @param parsed - The word read as JSON, if it reads.
+ * @returns {{ value: unknown } | { error: string }} The value, or why there is none.
+ */
+function listValue(
+  schema: SchemaNode,
+  word: string,
+  parsed: Readonly<{ value: unknown }> | undefined,
+): { value: unknown } | { error: string } {
+  const items = listItems(schema);
+  if (items === undefined) return parsed ?? { error: "must be JSON" };
+  const meant =
+    parsed !== undefined && (bracketed(parsed.value) || Value.Check(schema, parsed.value));
+  return meant ? parsed : { value: [wordValue(items, word)] };
+}
+
+/**
+ * @param value - A parsed JSON word.
+ * @returns {boolean} Whether it came in brackets.
+ */
+function bracketed(value: unknown): boolean {
+  return typeof value === "object" && value !== null;
+}
+
+/**
  * @param value - A parsed JSON word.
  * @returns {boolean} Whether it came in quotes or brackets, so the caller meant it as JSON.
  */
 function quotedJson(value: unknown): boolean {
-  return typeof value === "string" || (typeof value === "object" && value !== null);
+  return typeof value === "string" || bracketed(value);
 }
 
 /**
@@ -1153,7 +1217,8 @@ function fieldValue(field: Field, raw: string | boolean): { value: unknown } | {
 /**
  * Builds the tool input from parsed arguments. Numbers are read as decimals,
  * booleans come from the flag, objects and arrays are JSON (a `rest` array
- * takes its words instead, a union with a scalar a bare word too), any other
+ * takes its words instead, a union with a scalar a bare word too, a list of
+ * text a bare word per repeat of its flag), any other
  * word is its first reading the schema accepts, and nothing is bent to fit it:
  * {@link invokeTool} validates as on every surface.
  *
@@ -1176,7 +1241,7 @@ function toolInput(fields: readonly Field[], values: Readonly<Record<string, Raw
     if (raw === undefined) continue;
     const read =
       typeof raw === "object"
-        ? { value: raw.map((word) => wordValue(field.restItems ?? {}, word)) }
+        ? { value: raw.map((word) => wordValue(field.restItems ?? field.listItems ?? {}, word)) }
         : fieldValue(field, raw);
     if ("error" in read) errors.push(`Invalid arguments at ${fieldWord(field)}: ${read.error}`);
     else input[field.key] = read.value;
@@ -1203,8 +1268,9 @@ function fieldWord(field: Field): string {
 function placeIn(field: Field, inner: readonly string[]): string {
   if (inner.length === 0) return fieldWord(field);
   const [index = ""] = inner;
-  if (field.restItems !== undefined && inner.length === 1 && /^\d+$/.test(index)) {
-    return `word ${Number(index) + 1} of ${fieldWord(field)}`;
+  if (inner.length === 1 && /^\d+$/.test(index)) {
+    if (field.restItems !== undefined) return `word ${Number(index) + 1} of ${fieldWord(field)}`;
+    if (field.listItems !== undefined) return `value ${Number(index) + 1} of ${fieldWord(field)}`;
   }
   return `/${inner.join("/")} of ${fieldWord(field)}`;
 }
