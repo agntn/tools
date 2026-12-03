@@ -74,9 +74,7 @@ export function wrapRuns(runs: readonly Run[], width: number): Run[][] {
   graphemes ??= new Intl.Segmenter();
   for (const { text, style } of runs) {
     for (const cut of graphemes.segment(text)) {
-      const cells = graphemeCells(cut.segment);
-      const segment = cells > width ? "…" : cut.segment;
-      const size = cells > width ? 1 : cells;
+      const { segment, size } = fitted(cut.segment, width);
       if (used > 0 && used + size > width) {
         rows.push(row);
         row = [];
@@ -91,4 +89,14 @@ export function wrapRuns(runs: readonly Run[], width: number): Run[][] {
   }
   rows.push(row);
   return rows;
+}
+
+/**
+ * @param grapheme - One grapheme.
+ * @param width - Cells per row.
+ * @returns {{ segment: string; size: number }} It, or `…` when it's wider than the row.
+ */
+function fitted(grapheme: string, width: number): { segment: string; size: number } {
+  const size = graphemeCells(grapheme);
+  return size > width ? { segment: "…", size: 1 } : { segment: grapheme, size };
 }
