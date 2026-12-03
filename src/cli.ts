@@ -1524,6 +1524,24 @@ function toolCommand(tool: ToolDefinition): Command {
   };
 }
 
+/** The optional peer behind the built-in `mcp` command. */
+const mcpServer = "@modelcontextprotocol/server";
+
+/**
+ * Whether an import failed on the missing peer, not on something else.
+ *
+ * @param error - The import's rejection.
+ * @returns {boolean} Whether Node couldn't find the peer itself.
+ */
+function lacksMcpServer(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "ERR_MODULE_NOT_FOUND" &&
+    error.message.includes(`'${mcpServer}'`)
+  );
+}
+
 /**
  * Uses `serveStdio` from `./stdio.ts`: a plain `connect` never answers a 2026 `server/discover`.
  *
@@ -1539,10 +1557,16 @@ function mcpCommand(options: CliOptions): Command {
     fields: [],
     json: false,
     async run() {
-      const [{ createMcpServer }, { serveStdio }] = await Promise.all([
-        import("./mcp.ts"),
-        import("./stdio.ts"),
-      ]);
+      const modules = await Promise.all([import("./mcp.ts"), import("./stdio.ts")]).catch(
+        (error: unknown) => {
+          if (!lacksMcpServer(error)) throw error;
+          fail([
+            `${options.name} mcp needs ${mcpServer}, an optional peer. Install it: npm i ${mcpServer}`,
+          ]);
+        },
+      );
+      if (modules === undefined) return;
+      const [{ createMcpServer }, { serveStdio }] = modules;
       const info = typeof options.mcp === "object" ? options.mcp : options;
       serveStdio(() => createMcpServer(info, options.tools));
     },

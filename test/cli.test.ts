@@ -39,6 +39,7 @@ const plainFixture = fileURLToPath(new URL("fixtures/plain-cli.ts", import.meta.
 const hostFixture = fileURLToPath(new URL("fixtures/host-cli.ts", import.meta.url));
 const serverInfoFixture = fileURLToPath(new URL("fixtures/server-info-cli.ts", import.meta.url));
 const askFixture = fileURLToPath(new URL("fixtures/ask-cli.ts", import.meta.url));
+const peerlessFixture = fileURLToPath(new URL("fixtures/peerless-cli.ts", import.meta.url));
 
 /* What a 2026 client puts in `_meta`, form elicitation declared. */
 const envelope = {
@@ -2084,6 +2085,18 @@ describe("CLI process", () => {
         inputRequests: { "ask-0": { method: "elicitation/create" } },
       },
     });
+  });
+
+  it("names the missing MCP peer instead of crashing on its import", () => {
+    const result = spawnSync(process.execPath, [peerlessFixture, "mcp"], {
+      input: "",
+      encoding: "utf8",
+    });
+    expect([result.stdout, result.stderr, result.status]).toEqual([
+      "",
+      "demo mcp needs @modelcontextprotocol/server, an optional peer. Install it: npm i @modelcontextprotocol/server\n",
+      1,
+    ]);
   });
 
   it("introduces the MCP server with the info mcp was given, not the help line", async () => {
