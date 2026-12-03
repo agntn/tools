@@ -376,6 +376,74 @@ describe("CLI commands", () => {
     expect(help).toContain("--filter=<json>");
   });
 
+  it("takes a list of text flag again for each item, bare words and all", async () => {
+    const fetch = defineTool({
+      name: "demo_fetch",
+      title: "Fetch",
+      description: "Fetch a page.",
+      effect: "read",
+      input: Type.Object(
+        {
+          header: Type.Optional(Type.Array(Type.String())),
+          id: Type.Optional(Type.Union([Type.String(), Type.Array(Type.String())])),
+          level: Type.Optional(Type.Array(Type.Enum(["info", "warn"]), { maxItems: 2 })),
+          port: Type.Optional(Type.Array(Type.Integer())),
+          tag: Type.Optional(Type.Union([Type.Null(), Type.Array(Type.String())])),
+          limit: Type.Optional(Type.Integer()),
+        },
+        { additionalProperties: false },
+      ),
+      cli: { short: { header: "H" } },
+      execute: (input) => ({
+        content: [{ type: "text", text: JSON.stringify(input) }],
+        details: null,
+      }),
+    });
+    const cli = { ...options, tools: [fetch], default: undefined, fallback: undefined };
+    const fetched = async (...argv: readonly string[]) => run(["fetch", ...argv], cli);
+
+    expect((await fetched("--header", "A: 1")).stdout).toBe('{"header":["A: 1"]}\n');
+    expect((await fetched("--header", "A: 1", "-H", "B: 2", "--header=C: 3")).stdout).toBe(
+      '{"header":["A: 1","B: 2","C: 3"]}\n',
+    );
+    expect((await fetched("--header", '["A: 1","B: 2"]')).stdout).toBe(
+      '{"header":["A: 1","B: 2"]}\n',
+    );
+    expect((await fetched("--header", '["A: 1"]', "--header", "B: 2")).stdout).toBe(
+      '{"header":["[\\"A: 1\\"]","B: 2"]}\n',
+    );
+    expect((await fetched("--header", "")).stdout).toBe('{"header":[""]}\n');
+    expect((await fetched("--header", "7", "--header", "null")).stdout).toBe(
+      '{"header":["7","null"]}\n',
+    );
+    expect((await fetched("--header", '{"A":"1"}')).stderr).toBe(
+      "Invalid arguments at --header: must be array\n",
+    );
+    expect((await fetched("--id", "a")).stdout).toBe('{"id":"a"}\n');
+    expect((await fetched("--id", "a", "--id", "b")).stdout).toBe('{"id":["a","b"]}\n');
+    expect((await fetched("--tag", "null")).stdout).toBe('{"tag":null}\n');
+    expect((await fetched("--tag", "x", "--tag", "null")).stdout).toBe('{"tag":["x","null"]}\n');
+    expect((await fetched("--level", "info", "--level", "debug")).stderr).toBe(
+      "Invalid arguments at value 2 of --level: must be one of info, warn\n",
+    );
+    expect((await fetched("--level", "info", "--level", "warn", "--level", "info")).stderr).toBe(
+      "Invalid arguments at --level: must not have more than 2 items\n",
+    );
+    expect((await fetched("--port", "1", "--port", "2")).stderr).toBe(
+      "Invalid arguments: --port given more than once\n",
+    );
+    expect((await fetched("--port", "[1,2]")).stdout).toBe('{"port":[1,2]}\n');
+    expect((await fetched("--limit", "1", "--limit", "2")).stderr).toBe(
+      "Invalid arguments: --limit given more than once\n",
+    );
+    const help = (await fetched("--help")).stdout;
+    expect(help).toContain("-H, --header=<header|json>...");
+    expect(help).toContain("--id=<id|json>...");
+    expect(help).toContain("--level=<info|warn|json>...");
+    expect(help).toContain("--port=<json>\n");
+    expect(help).toContain("--limit=<number>\n");
+  });
+
   it("names the bound a number in a union or an intersection missed", async () => {
     const versions = defineTool({
       name: "demo_versions",
