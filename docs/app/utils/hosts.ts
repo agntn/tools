@@ -117,15 +117,7 @@ export function ompRegistration(tool: ToolDefinition = slugTool): Registered {
     typebox: { Type: { Unsafe: (document: unknown) => ({ unsafe: document }) } },
     registerTool: (definition: Registered) => (captured = definition),
   };
-  class Text {
-    readonly text: string;
-    constructor(text: string) {
-      this.text = text;
-    }
-  }
-  registerOmpTools(pi as unknown as Parameters<typeof registerOmpTools>[0], [tool], {
-    Text: Text as unknown as Parameters<typeof registerOmpTools>[2]["Text"],
-  });
+  registerOmpTools(pi as unknown as Parameters<typeof registerOmpTools>[0], [tool]);
   return captured!;
 }
 

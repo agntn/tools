@@ -2052,21 +2052,42 @@ describe("OMP adapter", () => {
       typebox: { Type: { Unsafe: (document: unknown) => document } },
       registerTool: (definition: OmpToolDefinition) => registered.push(definition),
     };
-    class Text {
-      readonly text: string;
-      constructor(text: string) {
-        this.text = text;
-      }
-    }
     registerOmpTools(
       pi as unknown as ExtensionAPI,
       [echo, { ...echo, name: "demo_echo_too" }, slow],
       {
-        Text: Text as unknown as OmpToolOptions["Text"],
         loadMode,
       },
     );
     return registered;
+  }
+
+  /* Glyph table with a private field like the host's, so a `symbol` torn off its table throws. */
+  class Glyphs {
+    readonly #table: Readonly<Record<string, string>> = {
+      "format.bracketLeft": "[",
+      "format.bracketRight": "]",
+      "sep.dot": " · ",
+    };
+    readonly spinnerFrames = ["-", "\\"];
+    symbol(key: string): string {
+      return this.#table[key] ?? `[${key}]`;
+    }
+  }
+  /* Marks each colour by name, so a test reads which one a piece got. */
+  const fg = (color: string, text: string): string => `<${color}>${text}</${color}>`;
+  /* OMP 19.2 and later keep the glyphs under `symbols`; 18 to 19.1 kept them on the theme. */
+  class LegacyTheme extends Glyphs {
+    readonly fg = fg;
+  }
+  const themes = {
+    "OMP 19.2": { fg, symbols: new Glyphs() },
+    "OMP 19.1": new LegacyTheme(),
+  };
+
+  /* The rows OMP gets from a renderer at this width, read the way the host reads them. */
+  function rows(component: unknown, width = 80): readonly string[] {
+    return (component as { render: (width: number) => readonly string[] }).render(width);
   }
 
   it("leaves the load mode to OMP unless asked", () => {
@@ -2090,37 +2111,46 @@ describe("OMP adapter", () => {
     expect(register().map((tool) => tool.strict)).toEqual([false, false, false]);
   });
 
+  it("still takes the Text an older extension passes", () => {
+    const registered: OmpToolDefinition[] = [];
+    const pi = {
+      typebox: { Type: { Unsafe: (document: unknown) => document } },
+      registerTool: (definition: OmpToolDefinition) => registered.push(definition),
+    };
+    registerOmpTools(pi as unknown as ExtensionAPI, [echo], { Text: class {} });
+
+    expect(
+      rows(
+        registered[0]?.renderCall?.(
+          {},
+          { expanded: false, isPartial: false },
+          themes["OMP 19.2"] as never,
+        ),
+      ),
+    ).toEqual(["<success>[status.done]</success> <accent>Demo Echo</accent>"]);
+  });
+
   it("asks for the approval tier each effect needs and draws it on the badge", () => {
     const registered: OmpToolDefinition[] = [];
     const pi = {
       typebox: { Type: { Unsafe: (document: unknown) => document } },
       registerTool: (definition: OmpToolDefinition) => registered.push(definition),
     };
-    class Text {
-      readonly text: string;
-      constructor(text: string) {
-        this.text = text;
-      }
-    }
     const effects = ["read", "write", "destructive", "exec"] as const;
     registerOmpTools(
       pi as unknown as ExtensionAPI,
       effects.map((effect) => ({ ...echo, name: `demo_${effect}`, effect })),
-      { Text: Text as unknown as OmpToolOptions["Text"] },
     );
-    const theme = {
-      fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
-      styledSymbol: (name: string) => `[${name}]`,
-      format: { bracketLeft: "[", bracketRight: "]" },
-    };
     const badges = registered.map((tool) => {
-      const line = tool.renderResult?.(
-        { content: [{ type: "text", text: "done" }], details: {} },
-        { expanded: false, isPartial: false },
-        theme as never,
-        {},
-      ) as unknown as Text;
-      return /\[(?<tier>\w+)\]<\/accent>$/mu.exec(line.text)?.groups?.tier;
+      const [line] = rows(
+        tool.renderResult?.(
+          { content: [{ type: "text", text: "done" }], details: {} },
+          { expanded: false, isPartial: false },
+          themes["OMP 19.2"] as never,
+          {},
+        ),
+      );
+      return /\[(?<tier>\w+)\]<\/accent>$/mu.exec(line ?? "")?.groups?.tier;
     });
 
     expect(registered.map((tool) => tool.approval)).toEqual(["read", "write", "write", "exec"]);
@@ -2159,9 +2189,7 @@ describe("OMP adapter", () => {
       typebox: { Type: { Unsafe: (document: unknown) => document } },
       registerTool: (definition: OmpToolDefinition) => registered.push(definition),
     };
-    registerOmpTools(pi as unknown as ExtensionAPI, [fallback], {
-      Text: class {} as unknown as OmpToolOptions["Text"],
-    });
+    registerOmpTools(pi as unknown as ExtensionAPI, [fallback]);
     const [tool] = registered;
     if (!tool) throw new Error("demo_fallback not registered");
     const call = async (args: Readonly<Record<string, unknown>>): Promise<unknown> =>
@@ -2185,7 +2213,6 @@ describe("OMP adapter", () => {
     const own = { text: "own" };
     const calls: unknown[][] = [];
     registerOmpTools(pi as unknown as ExtensionAPI, [echo], {
-      Text: class {} as unknown as OmpToolOptions["Text"],
       renderers: {
         demo_echo: {
           describeCall: () => "summary",
@@ -2202,69 +2229,124 @@ describe("OMP adapter", () => {
     expect(calls).toEqual([[{ word: "hi" }, options, "theme"]]);
   });
 
-  /* Draws a finished `demo_echo` row the way OMP asks for it. */
-  function drawAnswer(text: string, expanded: boolean, isError?: boolean): unknown {
-    const theme = {
-      fg: (color: string, line: string) => `<${color}>${line}</${color}>`,
-      styledSymbol: (name: string) => `[${name}]`,
-      format: { bracketLeft: "[", bracketRight: "]" },
-      sep: { dot: " · " },
+  it("draws the call line with a sanitized describeCall summary", () => {
+    const registered: OmpToolDefinition[] = [];
+    const pi = {
+      typebox: { Type: { Unsafe: (document: unknown) => document } },
+      registerTool: (definition: OmpToolDefinition) => registered.push(definition),
     };
-    return register()[0]?.renderResult?.(
-      { content: [{ type: "text", text }], details: {}, isError },
-      { expanded, isPartial: false },
+    registerOmpTools(pi as unknown as ExtensionAPI, [echo], {
+      renderers: { demo_echo: { describeCall: (args) => `${String(args.word)}\nFAKE\u001B[31m` } },
+    });
+    const call = registered[0]?.renderCall?.(
+      { word: "hi" },
+      { expanded: false, isPartial: true },
+      themes["OMP 19.2"] as never,
+    );
+
+    expect(rows(call)).toEqual([
+      "<muted>[status.pending]</muted> <accent>Demo Echo</accent>: <muted>hi FAKE</muted>",
+    ]);
+    expect(rows(call, 20)).toEqual([
+      "<muted>[status.pending]</muted> <accent>Dem</accent>",
+      "<accent>o Echo</accent>: <muted>hi FAKE</muted>",
+    ]);
+  });
+
+  /* Draws a finished `demo_echo` row the way OMP asks for it. */
+  function drawAnswer(
+    text: string,
+    expanded: boolean,
+    isError?: boolean,
+    width?: number,
+  ): readonly string[] {
+    return rows(
+      register()[0]?.renderResult?.(
+        { content: [{ type: "text", text }], details: {}, isError },
+        { expanded, isPartial: false },
+        themes["OMP 19.2"] as never,
+        {},
+      ),
+      width,
+    );
+  }
+  const status =
+    "<success>[status.done]</success> <accent>Demo Echo</accent> <accent>[read]</accent>";
+
+  it.each(Object.entries(themes))("draws the same status line on %s", (_host, theme) => {
+    const result = register()[0]?.renderResult?.(
+      { content: [{ type: "text", text: "hi" }], details: {} },
+      { expanded: false, isPartial: false },
       theme as never,
       {},
     );
-  }
-  const status = "[status.done] <accent>Demo Echo</accent> <accent>[read]</accent>";
+
+    expect(rows(result)).toEqual([status, "<toolOutput>hi</toolOutput>"]);
+  });
 
   it("shows the answer under the status line", () => {
-    expect(drawAnswer("hi\u001B[2J\r\nthe\u202Ere\n", false)).toEqual({
-      text: `${status}\n<toolOutput>hi</toolOutput>\n<toolOutput>there</toolOutput>`,
-    });
+    expect(drawAnswer("hi\u001B[2J\r\nthe\u202Ere\n", false)).toEqual([
+      status,
+      "<toolOutput>hi</toolOutput>",
+      "<toolOutput>there</toolOutput>",
+    ]);
+  });
+
+  it("wraps every row to the width OMP asks for, wide characters whole", () => {
+    expect(drawAnswer("abcdef 日本x\tz", false, false, 12)).toEqual([
+      "<success>[status.done</success>",
+      "<success>]</success> <accent>Demo Echo</accent> ",
+      "<accent>[read]</accent>",
+      ...["abcdef 日本x", "   z"].map((row) => `<toolOutput>${row}</toolOutput>`),
+    ]);
+    expect(drawAnswer("日本語", false, false, 2).slice(-3)).toEqual(
+      ["日", "本", "語"].map((row) => `<toolOutput>${row}</toolOutput>`),
+    );
+    expect(drawAnswer("日x", false, false, 1).slice(-2)).toEqual(
+      ["…", "x"].map((row) => `<toolOutput>${row}</toolOutput>`),
+    );
   });
 
   it("shows four lines collapsed, counts the rest and shows all of them expanded", () => {
     const text = ["1", "2", "3", "4", "5", "6"].join("\n");
     const line = (word: string) => `<toolOutput>${word}</toolOutput>`;
 
-    expect(drawAnswer(text, false)).toEqual({
-      text: [status, ...["1", "2", "3", "4"].map(line), "<dim>… 2 more lines</dim>"].join("\n"),
-    });
-    expect(drawAnswer(text, true)).toEqual({
-      text: [status, ...["1", "2", "3", "4", "5", "6"].map(line)].join("\n"),
-    });
+    expect(drawAnswer(text, false)).toEqual([
+      status,
+      ...["1", "2", "3", "4"].map(line),
+      "<dim>… 2 more lines</dim>",
+    ]);
+    expect(drawAnswer(text, true)).toEqual([status, ...["1", "2", "3", "4", "5", "6"].map(line)]);
   });
 
   it("shows the text of an error and keeps a blank answer to the status line", () => {
-    expect(drawAnswer("no such word", false, true)).toEqual({
-      text: "[status.error] <accent>Demo Echo</accent> <accent>[read]</accent>\n<toolOutput>no such word</toolOutput>",
-    });
-    expect(drawAnswer(" \n\n", false)).toEqual({ text: status });
+    expect(drawAnswer("no such word", false, true)).toEqual([
+      "<error>[status.error]</error> <accent>Demo Echo</accent> <accent>[read]</accent>",
+      "<toolOutput>no such word</toolOutput>",
+    ]);
+    expect(drawAnswer(" \n\n", false)).toEqual([status]);
   });
 
-  it("keeps the spinner and the last line on a partial result", () => {
-    const theme = {
-      fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
-      styledSymbol: (name: string) => `[${name}]`,
-      spinnerFrames: ["-", "\\"],
-      format: { bracketLeft: "[", bracketRight: "]" },
-      sep: { dot: " · " },
-    };
-    const draw = (isPartial: boolean): unknown =>
-      slowTool().renderResult?.(
-        { content: [{ type: "text", text: "halfway\u001B[2J" }], details: {} },
-        { expanded: false, isPartial, spinnerFrame: 1 },
-        theme as never,
-        {},
-      );
+  it.each(Object.entries(themes))(
+    "keeps the spinner and the last line on a partial result on %s",
+    (_host, theme) => {
+      const draw = (isPartial: boolean): readonly string[] =>
+        rows(
+          slowTool().renderResult?.(
+            { content: [{ type: "text", text: "halfway\u001B[2J" }], details: {} },
+            { expanded: false, isPartial, spinnerFrame: 1 },
+            theme as never,
+            {},
+          ),
+        );
 
-    expect(draw(true)).toEqual({ text: "\\ <accent>Demo Slow</accent> <dim>halfway</dim>" });
-    expect(draw(false)).toEqual({
-      text: "[status.done] <accent>Demo Slow</accent> <accent>[read]</accent>\n<toolOutput>halfway</toolOutput>",
-    });
-  });
+      expect(draw(true)).toEqual(["\\ <accent>Demo Slow</accent> <dim>halfway</dim>"]);
+      expect(draw(false)).toEqual([
+        "<success>[status.done]</success> <accent>Demo Slow</accent> <accent>[read]</accent>",
+        "<toolOutput>halfway</toolOutput>",
+      ]);
+    },
+  );
 });
 
 describe("Pi adapter", () => {
