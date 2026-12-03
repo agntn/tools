@@ -59,3 +59,23 @@ export function sanitizeText(text: string): string {
     .replaceAll(FORGING, "")
     .replaceAll(/[\u2028\u2029]/g, " ");
 }
+
+const LINE_BREAKING = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/**
+ * Makes a value safe for one line of terminal or protocol text.
+ *
+ * Removes escape sequences, then replaces every control, format, line and
+ * paragraph separator character with a space: a raw newline, U+2028 or a bidi
+ * override (U+202E, a `Cf`) in an echoed value forges a line that reads as the
+ * tool's own output. `String()` first, since hostile JSON ignores declared types.
+ *
+ * @param value - Value to render.
+ * @returns {string} Single-line text.
+ */
+export function sanitizeLine(value: unknown): string {
+  return stripEscapes(String(value))
+    .replaceAll(LINE_BREAKING, " ")
+    .replaceAll(/ {2,}/g, " ")
+    .trim();
+}

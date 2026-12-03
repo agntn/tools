@@ -5,7 +5,8 @@
  * so there the lines ride in the message itself.
  */
 
-import { sanitizeLine, ToolInputError } from "./index.ts";
+import { sanitizeLine } from "./escapes.ts";
+import { ToolInputError } from "./failures.ts";
 
 /** How far down `cause` an answer reads, and how long one of its lines may run. */
 const CAUSE_DEPTH = 5;

@@ -27,11 +27,12 @@ export type * from "typebox";
 
 import { Value } from "typebox/value";
 
-import { stripEscapes } from "./escapes.ts";
-import { problemText } from "./failures.ts";
+import { sanitizeLine } from "./escapes.ts";
+import { problemText, ToolInputError, type InputIssue } from "./failures.ts";
 
 export { causeText } from "./causes.ts";
-export { sanitizeText } from "./escapes.ts";
+export { sanitizeLine, sanitizeText } from "./escapes.ts";
+export { ToolInputError, type InputIssue } from "./failures.ts";
 export { lazy } from "./lazy.ts";
 
 /** Content block understood by MCP, Pi and OMP alike. */
@@ -189,43 +190,6 @@ export interface ToolDefinition<
 /** Thrown when a tool definition breaks a contract every surface relies on. */
 export class ToolDefinitionError extends Error {
   override name = "ToolDefinitionError";
-}
-
-/** One schema failure, with its place kept apart so a surface can name it in its own words. */
-export interface InputIssue {
-  /** The line as {@link ToolInputError.lines} has it. */
-  readonly line: string;
-  /** JSON pointer of the failing value, empty for the arguments as a whole. */
-  readonly at: string;
-  /** What is wrong there, without the place. */
-  readonly problem: string;
-  /** Required properties the value at `at` lacks, when that is the failure. */
-  readonly missing?: readonly string[];
-  /** The way out of the whole failure, not of one key. Say it in `line` too. */
-  readonly hint?: string;
-}
-
-/** Thrown by {@link invokeTool} when the arguments fail the tool schema. */
-export class ToolInputError extends Error {
-  override name = "ToolInputError";
-  /** One validation failure per line. Only these line breaks are the core's own. */
-  readonly lines: readonly string[];
-  /** The schema failures behind the lines, empty when the lines come from elsewhere. */
-  readonly issues: readonly InputIssue[];
-  /** The tool whose schema turned the input down, unset on a refusal an executor wrote itself. */
-  readonly tool: string | undefined;
-
-  /**
-   * @param lines - One validation failure per line.
-   * @param issues - The schema failures behind them, if any.
-   * @param tool - Name of the tool whose schema failed, when the core validated.
-   */
-  constructor(lines: readonly string[], issues: readonly InputIssue[] = [], tool?: string) {
-    super(lines.join("\n"));
-    this.lines = lines;
-    this.issues = issues;
-    this.tool = tool;
-  }
 }
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
@@ -683,26 +647,6 @@ function closedAfter(tool: ToolDefinition, ask: ToolAsk, settled: () => boolean)
       while (open.size > 0) await Promise.allSettled(open);
     },
   };
-}
-
-const LINE_BREAKING = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-
-/**
- * Makes a value safe for one line of terminal or protocol text.
- *
- * Removes escape sequences, then replaces every control, format, line and
- * paragraph separator character with a space: a raw newline, U+2028 or a bidi
- * override (U+202E, a `Cf`) in an echoed value forges a line that reads as the
- * tool's own output. `String()` first, since hostile JSON ignores declared types.
- *
- * @param value - Value to render.
- * @returns {string} Single-line text.
- */
-export function sanitizeLine(value: unknown): string {
-  return stripEscapes(String(value))
-    .replaceAll(LINE_BREAKING, " ")
-    .replaceAll(/ {2,}/g, " ")
-    .trim();
 }
 
 /**
