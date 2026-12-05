@@ -1604,6 +1604,42 @@ describe("CLI dashed text", () => {
     );
   });
 
+  it("points a positional spelled as a flag at its place on the line", async () => {
+    const plain = { ...decode, cli: { ...decode.cli, plain: ["cipher"] } };
+    const strict: CliOptions = { ...cli, tools: [plain] };
+    const execute = vi.spyOn(plain, "execute");
+    expect(await run(["decode", "--cipher", "morse"], strict)).toEqual({
+      stdout: "",
+      stderr: "Invalid arguments: <CIPHER> is positional, so give it without --cipher\n",
+      exitCode: 1,
+    });
+    expect((await run(["decode", "--cipher=morse"], strict)).stderr).toBe(
+      "Invalid arguments: <CIPHER> is positional, so give it without --cipher\n",
+    );
+    expect((await run(["decode", "morse", "hi", "--text"], cli)).stderr).toBe(
+      "Invalid arguments: [TEXT] is positional, so give it without --text\n",
+    );
+    expect((await run(["decode", "morse", "hi", "--kye"], cli)).stderr).toBe(
+      `Invalid arguments: unknown option "--kye"; ${takes}\n`,
+    );
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("rejects a positional spelled as a flag even when it could be dashed text", async () => {
+    const execute = vi.spyOn(decode, "execute");
+    for (const word of ["--cipher", "--cipher=morse"]) {
+      expect(await run(["decode", word], cli)).toEqual({
+        stdout: "",
+        stderr: "Invalid arguments: <CIPHER> is positional, so give it without --cipher\n",
+        exitCode: 1,
+      });
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect((await run(["decode", "--", "--cipher=morse"], cli)).stdout).toBe(
+      '{"cipher":"--cipher=morse"}\n',
+    );
+  });
+
   it("refuses dashed words in a plain rest and leaves the plain ones alone", async () => {
     const search = defineTool({
       name: "demo_search",
