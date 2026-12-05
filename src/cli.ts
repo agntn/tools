@@ -657,8 +657,8 @@ function parseWords(
   }
   const open = fields.filter((field) => !Object.hasOwn(values, field.key));
   const errors = [
-    ...[...landedInPlain(open, ordered, texts), ...refused].map((word) =>
-      unknownOption(options, word),
+    ...[...landedInPlain(open, ordered, texts), ...refused].map(
+      (word) => positionalAsFlag(fields, word) ?? unknownOption(options, word),
     ),
     ...misread,
   ];
@@ -947,6 +947,20 @@ function spells(field: Field, token: OptionToken, word: string): boolean {
   if (field.short !== undefined && token.rawName === `-${field.short}`)
     return word === token.rawName;
   return spellings(field).includes(token.rawName);
+}
+
+/**
+ * A positional spelled as a flag, like `--collection`, is everyone's first guess.
+ *
+ * @param fields - The command's fields.
+ * @param word - The command line word that names no option.
+ * @returns {string | undefined} The failure, when the word spells a positional as a flag.
+ */
+function positionalAsFlag(fields: readonly Field[], word: string): string | undefined {
+  const [name = ""] = word.startsWith("--") ? word.slice(2).split("=", 1) : [];
+  const field = fields.find((each) => each.positional && (each.flag === name || each.key === name));
+  if (field === undefined) return undefined;
+  return `Invalid arguments: ${fieldWord(field)} is positional, so give it without --${name}`;
 }
 
 /**
