@@ -657,6 +657,7 @@ function parseWords(
   }
   const open = fields.filter((field) => !Object.hasOwn(values, field.key));
   const errors = [
+    ...texts.flatMap(([, word]) => positionalAsFlag(fields, word) ?? []),
     ...[...landedInPlain(open, ordered, texts), ...refused].map(
       (word) => positionalAsFlag(fields, word) ?? unknownOption(options, word),
     ),

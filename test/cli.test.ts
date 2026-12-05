@@ -1625,6 +1625,21 @@ describe("CLI dashed text", () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it("rejects a positional spelled as a flag even when it could be dashed text", async () => {
+    const execute = vi.spyOn(decode, "execute");
+    for (const word of ["--cipher", "--cipher=morse"]) {
+      expect(await run(["decode", word], cli)).toEqual({
+        stdout: "",
+        stderr: "Invalid arguments: <CIPHER> is positional, so give it without --cipher\n",
+        exitCode: 1,
+      });
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect((await run(["decode", "--", "--cipher=morse"], cli)).stdout).toBe(
+      '{"cipher":"--cipher=morse"}\n',
+    );
+  });
+
   it("refuses dashed words in a plain rest and leaves the plain ones alone", async () => {
     const search = defineTool({
       name: "demo_search",
