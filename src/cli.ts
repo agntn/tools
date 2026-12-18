@@ -520,6 +520,27 @@ function spellings(field: Field): string[] {
 
 /**
  * @param field - Field to describe.
+ * @returns {string} Bounds for direct numeric inputs, if declared.
+ */
+function numericBounds(field: Field): string {
+  const { schema } = field;
+  if (schema.type !== "number" && schema.type !== "integer") return "";
+  const bounds = (
+    [
+      ["minimum", "≥"],
+      ["exclusiveMinimum", ">"],
+      ["maximum", "≤"],
+      ["exclusiveMaximum", "<"],
+    ] as const
+  ).flatMap(([key, symbol]) => {
+    const value = schema[key];
+    return typeof value === "number" && Number.isFinite(value) ? [`${symbol} ${value}`] : [];
+  });
+  return bounds.length === 0 ? "" : `(${bounds.join(", ")})`;
+}
+
+/**
+ * @param field - Field to describe.
  * @param values - Enum values to list, when the flag column has no room for them.
  * @returns {string} Its line in the usage text, after the flag.
  */
@@ -528,6 +549,7 @@ function fieldDescription(field: Field, values = ""): string {
   return [
     typeof schema.description === "string" ? schema.description : "",
     values === "" ? "" : `(one of ${values})`,
+    numericBounds(field),
     field.stdin ? "(- reads stdin)" : "",
     field.required ? "(required)" : "",
   ]

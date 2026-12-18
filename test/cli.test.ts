@@ -1167,6 +1167,36 @@ describe("CLI short flags and rest", () => {
     expect(stdout).toContain("  -x, --[no-]exact");
   });
 
+  it("shows each command's own inclusive and exclusive numeric bounds", async () => {
+    const bounded = (name: string, maximum: number) =>
+      defineTool({
+        name: `demo_${name}`,
+        title: "Test bounds",
+        description: "Test bounds.",
+        effect: "read",
+        input: Type.Object(
+          {
+            limit: Type.Optional(Type.Integer({ minimum: 1, maximum, description: "Rows." })),
+            offset: Type.Optional(Type.Integer({ minimum: 0 })),
+            lastHours: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+            step: Type.Optional(Type.Number({ exclusiveMaximum: 2 })),
+            literal: Type.Optional(Type.String({ maxLength: 3 })),
+          },
+          { additionalProperties: false },
+        ),
+        execute: (input) => ({ content: [], details: input }),
+      });
+
+    const list = (await run(["list", "--help"], cli(bounded("list", 100)))).stdout;
+    const read = (await run(["read", "--help"], cli(bounded("read", 500)))).stdout;
+    expect(list).toMatch(/--limit=.*Rows\. \(≥ 1, ≤ 100\)/);
+    expect(read).toMatch(/--limit=.*Rows\. \(≥ 1, ≤ 500\)/);
+    expect(list).toMatch(/--offset=.*\(≥ 0\)/);
+    expect(list).toMatch(/--last-hours=.*\(> 0\)/);
+    expect(list).toMatch(/--step=.*\(< 2\)/);
+    expect(list).not.toMatch(/--literal=.*≤ 3/);
+  });
+
   it("lists a long enum after its description instead of widening every row", async () => {
     const archives = ["auto", "all", "wayback", "arquivo", "webarchiv", "conifer", "memento"];
     const snapshots = defineTool({
