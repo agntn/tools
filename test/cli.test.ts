@@ -1174,13 +1174,16 @@ describe("CLI short flags and rest", () => {
         title: "Test bounds",
         description: "Test bounds.",
         effect: "read",
-        input: Type.Object({
-          limit: Type.Optional(Type.Integer({ minimum: 1, maximum, description: "Rows." })),
-          offset: Type.Optional(Type.Integer({ minimum: 0 })),
-          lastHours: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
-          step: Type.Optional(Type.Number({ exclusiveMaximum: 2 })),
-          literal: Type.Optional(Type.String({ maxLength: 3 })),
-        }, { additionalProperties: false }),
+        input: Type.Object(
+          {
+            limit: Type.Optional(Type.Integer({ minimum: 1, maximum, description: "Rows." })),
+            offset: Type.Optional(Type.Integer({ minimum: 0 })),
+            lastHours: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+            step: Type.Optional(Type.Number({ exclusiveMaximum: 2 })),
+            literal: Type.Optional(Type.String({ maxLength: 3 })),
+          },
+          { additionalProperties: false },
+        ),
         execute: (input) => ({ content: [], details: input }),
       });
 
