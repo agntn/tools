@@ -566,6 +566,16 @@ describe("sanitizeLine", () => {
     expect(sanitizeLine(42)).toBe("42");
   });
 
+  it("skips escape parsing on plain text", () => {
+    const text = "[info] ready.   ".repeat(65_536);
+    const start = process.threadCpuUsage();
+    for (let i = 0; i < 1024; i++) {
+      if (stripEscapes(text) !== text) throw new Error("Plain text changed");
+    }
+    const { user, system } = process.threadCpuUsage(start);
+    expect(user + system).toBeLessThan(500_000);
+  });
+
   it("strips escapes exactly as the whole pattern does", () => {
     const mismatches = strings(5).filter(
       (text) => stripEscapes(text) !== text.replaceAll(ESCAPE_SEQUENCE, ""),
