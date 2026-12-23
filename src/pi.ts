@@ -173,8 +173,8 @@ export type PiPromptSectionBuild = (
 /**
  * Keeps one tagged section of Pi's system prompt up to date.
  *
- * It's a section, not a new prompt, so the cache in front of it stays warm. Pi without sections
- * gets the tagged text at the end.
+ * It's a section, not a new prompt, so the cache in front of it stays warm. Pi without sections,
+ * or with a prompt another extension replaced, gets the tagged text at the end.
  *
  * @param pi - Pi extension API.
  * @param name - Section and tag name, like `git_repository`.
@@ -189,14 +189,14 @@ export function registerPiPromptSection(
   checkSectionName(name);
   pi.on("before_agent_start", async (event, ctx) => {
     const text = sectionText(name, await build(ctx));
-    const sections = event.systemPromptOptions?.sections;
-    if (sections === undefined) {
-      if (text === undefined) return undefined;
-      return { systemPrompt: `${event.systemPrompt}\n\n${tagSection(name, text)}` };
+    const { sections, forceSystemPrompt } = event.systemPromptOptions ?? {};
+    if (sections !== undefined) {
+      if (text === undefined) delete sections[name];
+      else sections[name] = text;
+      if (forceSystemPrompt === undefined) return undefined;
     }
-    if (text === undefined) delete sections[name];
-    else sections[name] = text;
-    return undefined;
+    if (text === undefined) return undefined;
+    return { systemPrompt: `${event.systemPrompt}\n\n${tagSection(name, text)}` };
   });
 }
 

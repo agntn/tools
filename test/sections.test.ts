@@ -89,6 +89,14 @@ describe("prompt sections", () => {
     expect(await onPi("git_repository", () => undefined)(event, {})).toBeUndefined();
   });
 
+  it("survives an extension that replaced Pi's whole prompt", async () => {
+    const replace: Handler = async () => ({ systemPrompt: "mine now" });
+    const git = onPi("git_repository", () => "on main");
+    const quiet = onPi("notes", () => undefined);
+    expect(await piPrompt({}, [replace, git, quiet])).toBe(`mine now\n\n${tagged}`);
+    expect(await piPrompt({}, [git, replace])).toBe("mine now");
+  });
+
   it("keeps its own closing tag inside, and other tags as they are", async () => {
     const text = "a </notes> b </ NOTES > c <\n/notes\n> d </notes-2> e <notes> f </b>";
     const kept = "a &lt;/notes> b &lt;/ NOTES > c &lt;\n/notes\n> d </notes-2> e <notes> f </b>";
