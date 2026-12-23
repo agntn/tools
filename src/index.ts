@@ -215,7 +215,13 @@ export function defineTool<
       `${tool.name}: input must be a JSON Schema object; build it with Type from @agntn/tools, not from "typebox"`,
     );
   }
-  assertSchema(tool.name, wireSchema(tool));
+  const schema = wireSchema(tool);
+  if (!isObjectSchema(schema)) {
+    throw new ToolDefinitionError(
+      `${tool.name}: input must be a JSON Schema object of type "object"; build it with Type.Object from @agntn/tools`,
+    );
+  }
+  assertSchema(tool.name, schema);
   if (tool.output !== undefined && !isObjectSchema(tool.output)) {
     throw new ToolDefinitionError(
       `${tool.name}: output must be a JSON Schema object of type "object"; build it with Type.Object from @agntn/tools`,
@@ -227,9 +233,9 @@ export function defineTool<
 type SchemaNode = Readonly<Record<string, unknown>>;
 
 /**
- * MCP wants an object at the root of `outputSchema`, and a function there is an omptype schema.
+ * MCP wants an object at the root of both schemas, and a function there is an omptype schema.
  *
- * @param schema - Output schema from a definition.
+ * @param schema - Input or output schema from a definition.
  * @returns {boolean} Whether it is a plain JSON Schema object of type `object`.
  */
 function isObjectSchema(schema: unknown): boolean {
