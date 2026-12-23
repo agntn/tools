@@ -32,6 +32,7 @@ import {
 } from "./index.ts";
 import { toolHints } from "./hints.ts";
 import { checkDetails } from "./outputs.ts";
+import { checkSectionName, sectionText, tagSection } from "./sections.ts";
 import { hostContext } from "./updates.ts";
 
 type PiStructured = AgentToolResult<unknown>["structuredContent"];
@@ -162,6 +163,41 @@ export function registerPiTools(
       },
     });
   }
+}
+
+/** Builds a prompt section before each run; `undefined` or `""` leaves it out. */
+export type PiPromptSectionBuild = (
+  ctx: ExtensionContext,
+) => string | undefined | Promise<string | undefined>;
+
+/**
+ * Keeps one tagged section of Pi's system prompt up to date.
+ *
+ * It's a section, not a new prompt, so the cache in front of it stays warm. Pi without sections,
+ * or with a prompt another extension replaced, gets the tagged text at the end.
+ *
+ * @param pi - Pi extension API.
+ * @param name - Section and tag name, like `git_repository`.
+ * @param build - Builds the text before each run.
+ * @throws {ToolDefinitionError} When the name isn't one Pi takes.
+ */
+export function registerPiPromptSection(
+  pi: ExtensionAPI,
+  name: string,
+  build: PiPromptSectionBuild,
+): void {
+  checkSectionName(name);
+  pi.on("before_agent_start", async (event, ctx) => {
+    const text = sectionText(name, await build(ctx));
+    const { sections, forceSystemPrompt } = event.systemPromptOptions ?? {};
+    if (sections !== undefined) {
+      if (text === undefined) delete sections[name];
+      else sections[name] = text;
+      if (forceSystemPrompt === undefined) return undefined;
+    }
+    if (text === undefined) return undefined;
+    return { systemPrompt: `${event.systemPrompt}\n\n${tagSection(name, text)}` };
+  });
 }
 
 /**
