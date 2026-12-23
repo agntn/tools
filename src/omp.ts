@@ -72,6 +72,23 @@ const APPROVAL: Record<ToolEffect, "read" | "write" | "exec"> = {
   exec: "exec",
 };
 
+/** Lets a misspelled key reach the core. OMP's extension types don't list the field. */
+const KEEP_UNKNOWN_KEYS = { lenientArgValidation: true };
+
+/**
+ * Drops `i`, OMP's note on why the model calls a tool. Sessions that never ask for it leave it in.
+ *
+ * @param tool - Tool being called.
+ * @param params - Arguments from OMP.
+ * @returns {unknown} The arguments without `i`, unless the tool declares it.
+ */
+function withoutIntent(tool: ToolDefinition, params: unknown): unknown {
+  if (typeof params !== "object" || params === null || !("i" in params)) return params;
+  if (Object.hasOwn(tool.input.properties, "i")) return params;
+  const { i: _intent, ...args } = params;
+  return args;
+}
+
 /**
  * Registers every tool on the OMP extension API.
  *
@@ -109,10 +126,11 @@ export function registerOmpTools(
       approval: APPROVAL[tool.effect],
       loadMode: options.loadMode,
       strict: false,
+      ...KEEP_UNKNOWN_KEYS,
       async execute(_toolCallId, params, signal, onUpdate, ctx): Promise<AgentToolResult<unknown>> {
         const context = hostContext(signal, onUpdate, ctx);
         // Returned as is: OMP reads `isError` from the object (`explicitError`).
-        return await invokeTool(tool, params, context).catch(throwWithCauses);
+        return await invokeTool(tool, withoutIntent(tool, params), context).catch(throwWithCauses);
       },
       renderCall(args, renderOptions, theme): Component {
         if (renderers?.renderCall) return renderers.renderCall(args, renderOptions, theme);

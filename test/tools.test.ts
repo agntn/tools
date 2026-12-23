@@ -2190,6 +2190,39 @@ describe("OMP adapter", () => {
     expect(register().map((tool) => tool.strict)).toEqual([false, false, false]);
   });
 
+  it("asks OMP not to drop a misspelled key", () => {
+    const kept = { lenientArgValidation: true };
+    expect(register()).toMatchObject([kept, kept, kept]);
+  });
+
+  it("drops the intent OMP adds, unless the tool declares it", async () => {
+    const registered: OmpToolDefinition[] = [];
+    const pi = {
+      typebox: { Type: { Unsafe: (document: unknown) => document } },
+      registerTool: (definition: OmpToolDefinition) => registered.push(definition),
+    };
+    const indexed = defineTool({
+      ...echo,
+      name: "demo_indexed",
+      input: Type.Object({ i: Type.String() }, { additionalProperties: false }),
+      execute: ({ i }) => ({ content: [{ type: "text", text: i }], details: {} }),
+    });
+    registerOmpTools(pi as unknown as ExtensionAPI, [echo, indexed]);
+    const call = (tool: OmpToolDefinition | undefined, args: unknown): unknown =>
+      tool?.execute("call-1", args as never, undefined, undefined, {} as never);
+
+    await expect(call(registered[0], { i: "Checking", word: "hi" })).resolves.toMatchObject({
+      content: [{ type: "text", text: "hi" }],
+    });
+    await expect(call(registered[1], { i: "third" })).resolves.toMatchObject({
+      content: [{ type: "text", text: "third" }],
+    });
+    await expect(call(registered[0], { i: "Checking", wrod: "hi" })).rejects.toThrow(
+      'Invalid arguments: unknown property "wrod"; takes word, mode',
+    );
+    await expect(call(registered[0], null)).rejects.toThrow("Invalid arguments");
+  });
+
   it("still takes the Text an older extension passes", () => {
     const registered: OmpToolDefinition[] = [];
     const pi = {
