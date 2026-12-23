@@ -8,6 +8,7 @@
 import type {
   AgentToolResult,
   ExtensionAPI,
+  ExtensionContext,
   Theme,
   ToolDefinition as OmpToolDefinition,
   ToolRenderResultOptions,
@@ -25,6 +26,7 @@ import {
   type ToolEffect,
 } from "./index.ts";
 import { paintedLines, paintRun } from "./painted.ts";
+import { checkSectionName, sectionText, tagSection } from "./sections.ts";
 import { hostContext } from "./updates.ts";
 
 type Component = ReturnType<NonNullable<OmpToolDefinition["renderCall"]>>;
@@ -162,6 +164,43 @@ export function registerOmpTools(
       },
     });
   }
+}
+
+/** Builds a prompt section before each run; `undefined` or `""` leaves it out. */
+export type OmpPromptSectionBuild = (
+  ctx: ExtensionContext,
+) => string | undefined | Promise<string | undefined>;
+
+/** A build with a say in who reads it. */
+export interface OmpPromptSection {
+  readonly build: OmpPromptSectionBuild;
+  /** `false` skips subagents, build included. Left out, they get the section too. */
+  readonly subagents?: boolean;
+}
+
+/**
+ * Appends one tagged section to OMP's system prompt.
+ *
+ * It goes last, so the prompt in front of it keeps its cache.
+ *
+ * @param pi - OMP extension API.
+ * @param name - Tag name, the same one Pi takes.
+ * @param section - Builds the text before each run, alone or with `subagents`.
+ * @throws {ToolDefinitionError} When the name isn't one Pi takes.
+ */
+export function registerOmpPromptSection(
+  pi: ExtensionAPI,
+  name: string,
+  section: OmpPromptSectionBuild | OmpPromptSection,
+): void {
+  checkSectionName(name);
+  const { build, subagents = true } = typeof section === "function" ? { build: section } : section;
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (!subagents && ctx.agent?.kind === "sub") return undefined;
+    const text = sectionText(name, await build(ctx));
+    if (text === undefined) return undefined;
+    return { systemPrompt: [...event.systemPrompt, tagSection(name, text)] };
+  });
 }
 
 /**

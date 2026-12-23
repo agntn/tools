@@ -35,7 +35,12 @@ export default defineConfig({
             { from: "file", name: ["ToolkitServerCard"] },
             {
               from: "package",
-              name: ["AgentToolResult", "ExtensionAPI", "ToolRenderResultOptions"],
+              name: [
+                "AgentToolResult",
+                "ExtensionAPI",
+                "ExtensionContext",
+                "ToolRenderResultOptions",
+              ],
               package: "@oh-my-pi/pi-coding-agent",
             },
             /* OMP 19 declares the theme in its TUI package. */
