@@ -518,23 +518,25 @@ function spellings(field: Field): string[] {
   return [...long.map((flag) => `--${flag}`), ...negation, ...short];
 }
 
+/** Number bounds, with the signs a refusal uses. */
+const BOUND_SIGNS = [
+  ["minimum", ">="],
+  ["exclusiveMinimum", ">"],
+  ["maximum", "<="],
+  ["exclusiveMaximum", "<"],
+] as const;
+
 /**
+ * A union stays bare: a bound of one branch says nothing about the others.
+ *
  * @param field - Field to describe.
- * @returns {string} Bounds for direct numeric inputs, if declared.
+ * @returns {string} Its number bounds in parentheses, empty without any.
  */
-function numericBounds(field: Field): string {
-  const { schema } = field;
-  if (schema.type !== "number" && schema.type !== "integer") return "";
-  const bounds = (
-    [
-      ["minimum", "≥"],
-      ["exclusiveMinimum", ">"],
-      ["maximum", "≤"],
-      ["exclusiveMaximum", "<"],
-    ] as const
-  ).flatMap(([key, symbol]) => {
-    const value = schema[key];
-    return typeof value === "number" && Number.isFinite(value) ? [`${symbol} ${value}`] : [];
+function numberBounds(field: Field): string {
+  if (field.kind !== "number") return "";
+  const bounds = BOUND_SIGNS.flatMap(([key, sign]) => {
+    const bound = field.schema[key];
+    return typeof bound === "number" ? [`${sign} ${bound}`] : [];
   });
   return bounds.length === 0 ? "" : `(${bounds.join(", ")})`;
 }
@@ -549,7 +551,7 @@ function fieldDescription(field: Field, values = ""): string {
   return [
     typeof schema.description === "string" ? schema.description : "",
     values === "" ? "" : `(one of ${values})`,
-    numericBounds(field),
+    numberBounds(field),
     field.stdin ? "(- reads stdin)" : "",
     field.required ? "(required)" : "",
   ]

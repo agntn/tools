@@ -1167,34 +1167,43 @@ describe("CLI short flags and rest", () => {
     expect(stdout).toContain("  -x, --[no-]exact");
   });
 
-  it("shows each command's own inclusive and exclusive numeric bounds", async () => {
-    const bounded = (name: string, maximum: number) =>
-      defineTool({
-        name: `demo_${name}`,
-        title: "Test bounds",
-        description: "Test bounds.",
-        effect: "read",
-        input: Type.Object(
-          {
-            limit: Type.Optional(Type.Integer({ minimum: 1, maximum, description: "Rows." })),
-            offset: Type.Optional(Type.Integer({ minimum: 0 })),
-            lastHours: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
-            step: Type.Optional(Type.Number({ exclusiveMaximum: 2 })),
-            literal: Type.Optional(Type.String({ maxLength: 3 })),
-          },
-          { additionalProperties: false },
-        ),
-        execute: (input) => ({ content: [], details: input }),
-      });
+  it("shows number bounds in help with the signs a refusal uses", async () => {
+    const list = defineTool({
+      name: "demo_list",
+      title: "Demo List",
+      description: "List rows.",
+      effect: "read",
+      input: Type.Object(
+        {
+          page: Type.Integer({ minimum: 0, description: "Page." }),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500, description: "Rows." })),
+          hours: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+          offset: Type.Optional(Type.Integer({ maximum: 0 })),
+          ratio: Type.Optional(Type.Number({ exclusiveMaximum: 2 })),
+          count: Type.Optional(
+            Type.Union([Type.Integer({ minimum: 1 }), Type.Enum(["all"])], {
+              description: "Count or all.",
+            }),
+          ),
+          seed: Type.Optional(Type.Number({ description: "Any number." })),
+        },
+        { additionalProperties: false },
+      ),
+      execute: (input) => ({ content: [], details: input }),
+      cli: { positional: ["page"] },
+    });
 
-    const list = (await run(["list", "--help"], cli(bounded("list", 100)))).stdout;
-    const read = (await run(["read", "--help"], cli(bounded("read", 500)))).stdout;
-    expect(list).toMatch(/--limit=.*Rows\. \(≥ 1, ≤ 100\)/);
-    expect(read).toMatch(/--limit=.*Rows\. \(≥ 1, ≤ 500\)/);
-    expect(list).toMatch(/--offset=.*\(≥ 0\)/);
-    expect(list).toMatch(/--last-hours=.*\(> 0\)/);
-    expect(list).toMatch(/--step=.*\(< 2\)/);
-    expect(list).not.toMatch(/--literal=.*≤ 3/);
+    const { stdout } = await run(["list", "--help"], cli(list));
+    expect(stdout).toContain("  PAGE  Page. (>= 0) (required)\n");
+    expect(stdout).toMatch(/--limit=<number> +Rows\. \(>= 1, <= 500\)\n/);
+    expect(stdout).toMatch(/--hours=<number> +\(> 0\)\n/);
+    expect(stdout).toMatch(/--offset=<number> +\(<= 0\)\n/);
+    expect(stdout).toMatch(/--ratio=<number> +\(< 2\)\n/);
+    expect(stdout).toMatch(/--count=<count> +Count or all\.\n/);
+    expect(stdout).toMatch(/--seed=<number> +Any number\.\n/);
+
+    const refused = await run(["list", "0", "--limit", "501"], cli(list));
+    expect(refused.stderr).toContain("at --limit: must be <= 500");
   });
 
   it("lists a long enum after its description instead of widening every row", async () => {
