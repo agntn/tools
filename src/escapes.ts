@@ -29,6 +29,7 @@ function afterLast(text: string, token: string): number {
  * @returns {string} The text without escape sequences.
  */
 export function stripEscapes(text: string): string {
+  if (!text.includes("\u001B") && !text.includes("\u009B")) return text;
   const end = Math.max(
     afterLast(text, "\u0007"),
     afterLast(text, "\u001B\\"),
