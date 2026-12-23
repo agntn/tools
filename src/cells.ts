@@ -3,12 +3,18 @@
 /** Cuts text between the characters a terminal draws, so an emoji stays whole. */
 let graphemes: Intl.Segmenter | undefined;
 
-/** Code points a terminal draws two cells wide: emoji and the East Asian wide blocks. */
+/** Pictographs, `↗` and `⚙` included, which some terminals draw wide without being asked to. */
+const PICTOGRAPH = /^\p{Extended_Pictographic}$/u;
+
+/** Code points every terminal draws two cells wide: emoji and the East Asian wide blocks. */
 const WIDE =
-  /^(?:\p{Extended_Pictographic}|[\u1100-\u115F\u231A\u231B\u2329\u232A\u2630-\u2637\u268A-\u268F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DFF\u4E00-\u9FFF\uA000-\uA4CF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{18DFF}\u{1AFF0}-\u{1B2FF}\u{1D15E}-\u{1D164}\u{1D1BB}-\u{1D1C0}\u{1D300}-\u{1D376}\u{1F000}-\u{1FAFF}\u{20000}-\u{3FFFD}])$/u;
+  /^(?:\p{Emoji_Presentation}|[\u1100-\u115F\u231A\u231B\u2329\u232A\u2630-\u2637\u268A-\u268F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DFF\u4E00-\u9FFF\uA000-\uA4CF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{18DFF}\u{1AFF0}-\u{1B2FF}\u{1D15E}-\u{1D164}\u{1D1BB}-\u{1D1C0}\u{1D300}-\u{1D376}\u{1F000}-\u{1FAFF}\u{20000}-\u{3FFFD}])$/u;
 
 /** Emoji a terminal draws two cells wide whatever their code points add up to, as `1️⃣`. */
 let emoji: RegExp | undefined;
+
+/** The emoji selector and the keycap, which make a narrow character two cells wide. */
+const WIDENING = /[\uFE0F\u20E3]/u;
 
 /** Marks that sit on the character before them and take no cell of their own. */
 const ZERO_WIDTH = /^[\p{Mn}\p{Me}]$/u;
@@ -24,13 +30,35 @@ function pointCells(point: string): number {
 
 /**
  * @param grapheme - One grapheme.
- * @returns {number} Cells it takes on a terminal.
+ * @returns {boolean} Whether it's one emoji, a flag or a family included.
  */
-function graphemeCells(grapheme: string): number {
+function isEmoji(grapheme: string): boolean {
+  emoji ??= /^\p{RGI_Emoji}$/v;
+  return emoji.test(grapheme);
+}
+
+/**
+ * @param grapheme - One grapheme.
+ * @returns {number} The most cells a terminal gives it.
+ */
+function mostCells(grapheme: string): number {
+  let size = 0;
+  for (const point of grapheme.normalize("NFC"))
+    size += PICTOGRAPH.test(point) ? 2 : pointCells(point);
+  return Math.max(isEmoji(grapheme) ? 2 : 1, size);
+}
+
+/**
+ * Counts like OMP, which cuts a wider row without a word.
+ *
+ * @param grapheme - One grapheme.
+ * @returns {number} Cells OMP gives it, at least one.
+ */
+function hostCells(grapheme: string): number {
+  if (isEmoji(grapheme)) return 2;
   let size = 0;
   for (const point of grapheme.normalize("NFC")) size += pointCells(point);
-  emoji ??= /^\p{RGI_Emoji}$/v;
-  return Math.max(emoji.test(grapheme) ? 2 : 1, size);
+  return Math.max(WIDENING.test(grapheme) ? 2 : 1, size);
 }
 
 /**
@@ -45,7 +73,7 @@ export function fitLine(text: string, room: number): { text: string; cells: numb
   let used = 0;
   graphemes ??= new Intl.Segmenter();
   for (const { segment } of graphemes.segment(text)) {
-    const size = graphemeCells(segment);
+    const size = mostCells(segment);
     if (used + size > room) break;
     fitted += segment;
     used += size;
@@ -97,6 +125,6 @@ export function wrapRuns(runs: readonly Run[], width: number): Run[][] {
  * @returns {{ segment: string; size: number }} It, or `…` when it's wider than the row.
  */
 function fitted(grapheme: string, width: number): { segment: string; size: number } {
-  const size = graphemeCells(grapheme);
+  const size = hostCells(grapheme);
   return size > width ? { segment: "…", size: 1 } : { segment: grapheme, size };
 }
