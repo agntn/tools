@@ -256,6 +256,7 @@ describe("defineTool", () => {
   it.each([
     ["union", Type.Union([Type.Object({}), Type.Object({})])],
     ["intersection", Type.Intersect([Type.Object({}), Type.Object({})])],
+    ["with an inherited type", Object.create(Type.Object({})) as unknown],
   ])("rejects an input %s, which would break tools/list for every tool", (_kind, input) => {
     expect(() =>
       defineTool({

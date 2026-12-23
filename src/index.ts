@@ -215,12 +215,13 @@ export function defineTool<
       `${tool.name}: input must be a JSON Schema object; build it with Type from @agntn/tools, not from "typebox"`,
     );
   }
-  if (!isObjectSchema(tool.input)) {
+  const schema = wireSchema(tool);
+  if (!isObjectSchema(schema)) {
     throw new ToolDefinitionError(
       `${tool.name}: input must be a JSON Schema object of type "object"; build it with Type.Object from @agntn/tools`,
     );
   }
-  assertSchema(tool.name, wireSchema(tool));
+  assertSchema(tool.name, schema);
   if (tool.output !== undefined && !isObjectSchema(tool.output)) {
     throw new ToolDefinitionError(
       `${tool.name}: output must be a JSON Schema object of type "object"; build it with Type.Object from @agntn/tools`,
