@@ -1167,6 +1167,45 @@ describe("CLI short flags and rest", () => {
     expect(stdout).toContain("  -x, --[no-]exact");
   });
 
+  it("shows number bounds in help with the signs a refusal uses", async () => {
+    const list = defineTool({
+      name: "demo_list",
+      title: "Demo List",
+      description: "List rows.",
+      effect: "read",
+      input: Type.Object(
+        {
+          page: Type.Integer({ minimum: 0, description: "Page." }),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500, description: "Rows." })),
+          hours: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+          offset: Type.Optional(Type.Integer({ maximum: 0 })),
+          ratio: Type.Optional(Type.Number({ exclusiveMaximum: 2 })),
+          count: Type.Optional(
+            Type.Union([Type.Integer({ minimum: 1 }), Type.Enum(["all"])], {
+              description: "Count or all.",
+            }),
+          ),
+          seed: Type.Optional(Type.Number({ description: "Any number." })),
+        },
+        { additionalProperties: false },
+      ),
+      execute: (input) => ({ content: [], details: input }),
+      cli: { positional: ["page"] },
+    });
+
+    const { stdout } = await run(["list", "--help"], cli(list));
+    expect(stdout).toContain("  PAGE  Page. (>= 0) (required)\n");
+    expect(stdout).toMatch(/--limit=<number> +Rows\. \(>= 1, <= 500\)\n/);
+    expect(stdout).toMatch(/--hours=<number> +\(> 0\)\n/);
+    expect(stdout).toMatch(/--offset=<number> +\(<= 0\)\n/);
+    expect(stdout).toMatch(/--ratio=<number> +\(< 2\)\n/);
+    expect(stdout).toMatch(/--count=<count> +Count or all\.\n/);
+    expect(stdout).toMatch(/--seed=<number> +Any number\.\n/);
+
+    const refused = await run(["list", "0", "--limit", "501"], cli(list));
+    expect(refused.stderr).toContain("at --limit: must be <= 500");
+  });
+
   it("lists a long enum after its description instead of widening every row", async () => {
     const archives = ["auto", "all", "wayback", "arquivo", "webarchiv", "conifer", "memento"];
     const snapshots = defineTool({
