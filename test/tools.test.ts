@@ -568,11 +568,12 @@ describe("sanitizeLine", () => {
 
   it("skips escape parsing on plain text", () => {
     const text = "[info] ready.   ".repeat(65_536);
-    const start = performance.now();
+    const start = process.threadCpuUsage();
     for (let i = 0; i < 1024; i++) {
       if (stripEscapes(text) !== text) throw new Error("Plain text changed");
     }
-    expect(performance.now() - start).toBeLessThan(500);
+    const { user, system } = process.threadCpuUsage(start);
+    expect(user + system).toBeLessThan(500_000);
   });
 
   it("strips escapes exactly as the whole pattern does", () => {
