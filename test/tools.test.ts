@@ -54,7 +54,13 @@ import {
 } from "../src/index.ts";
 import { toH3Tools } from "../src/h3.ts";
 import { createHttpHandler } from "../src/http.ts";
-import { callTool, createMcpServer, listTools, type McpHost } from "../src/mcp.ts";
+import {
+  callTool,
+  createMcpServer,
+  listTools,
+  type McpHost,
+  type McpServerOptions,
+} from "../src/mcp.ts";
 import {
   askForm,
   callAsking,
@@ -1102,9 +1108,12 @@ afterEach(async () => {
   await Promise.all(open.splice(0).map((connection) => connection.close()));
 });
 
-async function mcpClient(tools: readonly ToolDefinition[] = [echo, slow, count]): Promise<Client> {
+async function mcpClient(
+  tools: readonly ToolDefinition[] = [echo, slow, count],
+  options?: McpServerOptions,
+): Promise<Client> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const server = createMcpServer({ name: "demo", version: "0.0.0" }, tools);
+  const server = createMcpServer({ name: "demo", version: "0.0.0" }, tools, options);
   const client = new Client({ name: "test", version: "0.0.0" });
   open.push(client, server);
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -4464,6 +4473,101 @@ const store = defineTool({
     stored++;
     return { content: [{ type: "text", text: `stored ${word}` }], details: null };
   },
+});
+
+describe("argument repair over MCP", () => {
+  /* Every field is optional, so an empty input would run. */
+  const list = defineTool({
+    name: "demo_list",
+    title: "Demo List",
+    description: "List words.",
+    effect: "read",
+    input: Type.Object(
+      { ids: Type.Optional(Type.Array(Type.String())) },
+      { additionalProperties: false },
+    ),
+    execute: (input): ToolResult<null> => ({
+      content: [{ type: "text", text: JSON.stringify(input) }],
+      details: null,
+    }),
+  });
+
+  /* The answer of demo_list behind one repair. */
+  async function listed(
+    repair: (args: unknown) => unknown,
+    args?: Readonly<Record<string, unknown>>,
+  ): Promise<unknown> {
+    const client = await mcpClient([list, echo], { prepareArguments: { demo_list: repair } });
+    return await client.callTool({ name: "demo_list", ...(args && { arguments: args }) });
+  }
+
+  it("runs the tool on what the repair hands back", async () => {
+    const idAsList = (args: unknown): unknown =>
+      typeof args === "object" && args !== null && "id" in args ? { ids: [args.id] } : args;
+
+    expect(await listed(idAsList, { id: "a" })).toEqual({
+      content: [{ type: "text", text: '{"ids":["a"]}' }],
+    });
+  });
+
+  it("hands the repair an empty object when the client sent no arguments", async () => {
+    const repair = vi.fn((args: unknown) => args);
+
+    expect(await listed(repair)).toEqual({ content: [{ type: "text", text: "{}" }] });
+    expect(repair).toHaveBeenCalledExactlyOnceWith({});
+  });
+
+  it("leaves the other tools' arguments alone", async () => {
+    const repair = vi.fn(() => ({}));
+    const client = await mcpClient([list, echo], { prepareArguments: { demo_list: repair } });
+
+    expect(await client.callTool({ name: "demo_echo", arguments: { word: "hi" } })).toMatchObject({
+      content: [{ text: "hi" }],
+    });
+    expect(repair).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a wrong type", () => ({ ids: 7 }), "Invalid arguments at /ids: must be array"],
+    ["nothing", () => undefined, "Invalid arguments at /: must be object"],
+    ["a promise of nothing", async () => undefined, "Invalid arguments at /: must be object"],
+  ])("refuses %s from the repair", async (_what, repair, text) => {
+    expect(await listed(repair, {})).toEqual({ isError: true, content: [{ type: "text", text }] });
+  });
+
+  it("answers a throwing repair as the tool's failure", async () => {
+    const answer = await listed(() => {
+      throw new Error("two ids\nat once", { cause: new Error("id and ids") });
+    }, {});
+
+    expect(answer).toEqual({
+      isError: true,
+      content: [{ type: "text", text: "demo_list failed: two ids at once\ncaused by: id and ids" }],
+    });
+  });
+
+  it("keeps the repair away from a call the guard refused", async () => {
+    const repair = vi.fn((args: unknown) => args);
+    const client = await mcpClient([list], {
+      refuse: () => "restart",
+      prepareArguments: { demo_list: repair },
+    });
+
+    expect(await client.callTool({ name: "demo_list" })).toMatchObject({
+      content: [{ text: "restart" }],
+    });
+    expect(repair).not.toHaveBeenCalled();
+  });
+
+  it("refuses a repair for a tool the server doesn't serve", () => {
+    const prepareArguments = { demo_lsit: (args: unknown) => args };
+
+    expect(() =>
+      createMcpServer({ name: "demo", version: "0.0.0" }, [list], { prepareArguments }),
+    ).toThrow(
+      new ToolDefinitionError('prepareArguments names "demo_lsit", which isn\'t in the tool list'),
+    );
+  });
 });
 
 describe("a guard that turns calls away", () => {

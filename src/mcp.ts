@@ -9,6 +9,7 @@ import {
   type StandardSchemaV1,
 } from "@modelcontextprotocol/server";
 
+import { byName, refuseStray } from "./by-name.ts";
 import { indexTools, type ToolDefinition } from "./index.ts";
 import {
   ANSWER_TIMEOUT,
@@ -23,6 +24,7 @@ import {
   openaiElicitRequest,
   progressSteps,
   questionRound,
+  thrownResult,
   type McpServerInfo,
   type ProgressParams,
 } from "./mcp-answers.ts";
@@ -35,6 +37,8 @@ const DROPPED = "The call's answer was dropped, and it may have run. Check befor
 export interface McpServerOptions {
   /** Asked before and after each call: a reason or a throw turns it away, `undefined` doesn't. */
   readonly refuse?: () => string | undefined | PromiseLike<string | undefined>;
+  /** Argument repair by tool name, run before validation. A name off the list throws. */
+  readonly prepareArguments?: Readonly<Record<string, (args: unknown) => unknown>>;
 }
 
 export {
@@ -72,17 +76,18 @@ export {
  *
  * @param info - Name, version and optional title, description, icons, website and instructions.
  * @param tools - Tools to serve.
- * @param options - The `refuse` guard.
+ * @param options - The `refuse` guard and the argument repairs.
  * @returns {Server} Unconnected MCP server.
- * @throws {ToolDefinitionError} When two tools share a name.
+ * @throws {ToolDefinitionError} When two tools share a name or a repair names none of them.
  */
 export function createMcpServer(
   info: McpServerInfo,
   tools: readonly ToolDefinition[],
   options: McpServerOptions = {},
 ): Server {
-  const byName = indexTools(tools);
-  const { refuse } = options;
+  const served = indexTools(tools);
+  const { refuse, prepareArguments } = options;
+  refuseStray([...served.keys()], "prepareArguments", prepareArguments);
   const { name, version, title, description, icons, websiteUrl, instructions } = info;
   const server = new Server(
     {
@@ -97,8 +102,12 @@ export function createMcpServer(
   );
 
   server.setRequestHandler("tools/list", () => ({ tools: listTools(tools) }));
-  server.setRequestHandler("tools/call", async (request, ctx) =>
-    guarded(refuse, byName.get(request.params.name), async () => {
+  server.setRequestHandler("tools/call", async (request, ctx) => {
+    const { name: called, arguments: args } = request.params;
+    const tool = served.get(called);
+    return await guarded(refuse, tool, async () => {
+      const prepared = await prepare(tool, byName(prepareArguments, called), args);
+      if ("failed" in prepared) return prepared.failed;
       const meta = ctx.mcpReq._meta;
       const progressToken = meta?.progressToken;
       const notify = (params: ProgressParams): void => {
@@ -134,12 +143,32 @@ export function createMcpServer(
             }
           : {}),
       };
-      const { name, arguments: args } = request.params;
-      return await callAsking(info, tools, name, args, context, round);
-    }),
-  );
+      return await callAsking(info, tools, called, prepared.args, context, round);
+    });
+  });
 
   return server;
+}
+
+/**
+ * Runs a tool's repair. Nothing back becomes `null`, since a call reads `undefined` as `{}`.
+ *
+ * @param tool - The called tool, absent for an unknown name.
+ * @param repair - Its repair, if any.
+ * @param args - Arguments as the client sent them.
+ * @returns {Promise<{ args: unknown } | { failed: CallToolResult }>} The input, or the throw.
+ */
+async function prepare(
+  tool: ToolDefinition | undefined,
+  repair: ((args: unknown) => unknown) | undefined,
+  args: unknown,
+): Promise<{ readonly args: unknown } | { readonly failed: CallToolResult }> {
+  if (tool === undefined || repair === undefined) return { args };
+  try {
+    return { args: (await repair(args ?? {})) ?? null };
+  } catch (error) {
+    return { failed: thrownResult(tool, error) };
+  }
 }
 
 /**

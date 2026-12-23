@@ -154,12 +154,23 @@ export async function callTool(
   try {
     return answer(tool, await invokeTool(tool, args, context));
   } catch (error) {
-    if (error instanceof ToolInputError) return errorResult(...error.lines);
-    return errorResult(
-      `${tool.name} failed: ${error instanceof Error ? error.message : String(error)}`,
-      ...causeLines(error),
-    );
+    return thrownResult(tool, error);
   }
+}
+
+/**
+ * What a throw on the way through a call answers.
+ *
+ * @param tool - The called tool.
+ * @param error - What was thrown.
+ * @returns {CallToolResult} The lines of a refused input, or the failure with its causes.
+ */
+export function thrownResult(tool: ToolDefinition, error: unknown): CallToolResult {
+  if (error instanceof ToolInputError) return errorResult(...error.lines);
+  return errorResult(
+    `${tool.name} failed: ${error instanceof Error ? error.message : String(error)}`,
+    ...causeLines(error),
+  );
 }
 
 /**
