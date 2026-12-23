@@ -2447,13 +2447,26 @@ describe("OMP adapter", () => {
   });
 
   it("gives a flag, a family and a bare symbol the cells OMP gives them", () => {
-    const row = "🇵🇱👨‍👩‍👧1️⃣↗⚙";
+    const row = "🇵🇱👨‍👩‍👧1️⃣↗🛠⚙";
 
-    expect(drawAnswer(row, false, false, 8).slice(-1)).toEqual([`<toolOutput>${row}</toolOutput>`]);
-    expect(terminalRows(row).render(8)).toEqual([row]);
-    expect(terminalRows(row).render(7)).toEqual(["🇵🇱👨‍👩‍👧1️⃣↗", "⚙"]);
-    /* A selector too many still makes it two cells. */
-    expect(terminalRows("⏩\uFE0F⏩\uFE0F").render(3)).toEqual(["⏩\uFE0F", "⏩\uFE0F"]);
+    expect(drawAnswer(row, false, false, 9).slice(-1)).toEqual([`<toolOutput>${row}</toolOutput>`]);
+    expect(terminalRows(row).render(9)).toEqual([row]);
+    expect(terminalRows(row).render(8)).toEqual(["🇵🇱👨‍👩‍👧1️⃣↗🛠", "⚙"]);
+  });
+
+  it("counts an emoji selector the way OMP does, needed or not", () => {
+    for (const emoji of ["⏩\uFE0F", "👍🏽\uFE0F", "🇵🇱\uFE0F", "👨‍👩‍👧\uFE0F", "👁‍🗨", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"])
+      expect(terminalRows(emoji + emoji).render(3)).toEqual([emoji, emoji]);
+    expect(terminalRows("1\uFE0Fx").render(1)).toEqual(["1\uFE0F", "x"]);
+    expect(terminalRows("x⚙\uFE0F🏽").render(4)).toEqual(["x", "⚙\uFE0F🏽"]);
+  });
+
+  it("keeps a character whole when the color changes inside it", () => {
+    expect(terminalRows("\u001B[31me\u001B[39m\u0301x").render(1)).toEqual([
+      "\u001B[31me\u0301\u001B[0m",
+      "x",
+    ]);
+    expect(terminalRows("🇵\u001B[31m🇱x").render(2)).toEqual(["🇵🇱", "\u001B[31mx\u001B[0m"]);
   });
 
   it("reopens the colors of painted text on every row and line they reach", () => {
