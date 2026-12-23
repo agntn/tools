@@ -163,7 +163,7 @@ export interface ToolDefinition<
   readonly meta?: Readonly<Record<string, unknown>>;
   /** Schema of `details`, which MCP and Pi send as `structuredContent` under its `outputSchema`. */
   readonly output?: TObject;
-  /** Pi `promptSnippet`. */
+  /** One short sentence for a tool list: Pi `promptSnippet`, OMP `summary`. */
   readonly snippet?: string;
   /** Pi `promptGuidelines`. Must not promise anything `description` lacks. */
   readonly guidelines?: readonly string[];

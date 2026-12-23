@@ -2146,19 +2146,16 @@ describe("AI SDK adapter", () => {
 
 describe("OMP adapter", () => {
   /* What reaches `pi.registerTool` on a host double, one entry per tool. */
-  function register(loadMode?: "essential" | "discoverable"): OmpToolDefinition[] {
+  function register(
+    loadMode?: "essential" | "discoverable",
+    tools: readonly ToolDefinition[] = [echo, { ...echo, name: "demo_echo_too" }, slow],
+  ): OmpToolDefinition[] {
     const registered: OmpToolDefinition[] = [];
     const pi = {
       typebox: { Type: { Unsafe: (document: unknown) => document } },
       registerTool: (definition: OmpToolDefinition) => registered.push(definition),
     };
-    registerOmpTools(
-      pi as unknown as ExtensionAPI,
-      [echo, { ...echo, name: "demo_echo_too" }, slow],
-      {
-        loadMode,
-      },
-    );
+    registerOmpTools(pi as unknown as ExtensionAPI, tools, { loadMode });
     return registered;
   }
 
@@ -2205,6 +2202,15 @@ describe("OMP adapter", () => {
       "discoverable",
       "discoverable",
     ]);
+  });
+
+  it("lists a tool by its snippet and leaves the rest to OMP", () => {
+    const [listed, bare] = register(undefined, [
+      { ...echo, snippet: "Echo one word back." },
+      { ...echo, name: "demo_echo_too" },
+    ]);
+    expect(listed).toHaveProperty("summary", "Echo one word back.");
+    expect(bare).not.toHaveProperty("summary");
   });
 
   it("keeps optional fields optional on OpenAI models", () => {
