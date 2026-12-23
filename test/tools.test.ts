@@ -64,7 +64,7 @@ import {
   type RoundRetry,
 } from "../src/mcp-answers.ts";
 import { hostAsk, openaiSchema, requestedSchema, type HostQuestion } from "../src/questions.ts";
-import { registerOmpTools, type OmpToolOptions } from "../src/omp.ts";
+import { registerOmpTools, terminalRows, type OmpToolOptions } from "../src/omp.ts";
 import { registerPiTools, type PiToolOptions } from "../src/pi.ts";
 import {
   serverCardHook,
@@ -2444,6 +2444,59 @@ describe("OMP adapter", () => {
     expect(drawAnswer("日x", false, false, 1).slice(-2)).toEqual(
       ["…", "x"].map((row) => `<toolOutput>${row}</toolOutput>`),
     );
+  });
+
+  it("gives a flag, a family and a bare symbol the cells OMP gives them", () => {
+    const row = "🇵🇱👨‍👩‍👧1️⃣↗🛠⚙";
+
+    expect(drawAnswer(row, false, false, 9).slice(-1)).toEqual([`<toolOutput>${row}</toolOutput>`]);
+    expect(terminalRows(row).render(9)).toEqual([row]);
+    expect(terminalRows(row).render(8)).toEqual(["🇵🇱👨‍👩‍👧1️⃣↗🛠", "⚙"]);
+  });
+
+  it("counts an emoji selector the way OMP does, needed or not", () => {
+    for (const emoji of ["⏩\uFE0F", "👍🏽\uFE0F", "🇵🇱\uFE0F", "👨‍👩‍👧\uFE0F", "👁‍🗨", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"])
+      expect(terminalRows(emoji + emoji).render(3)).toEqual([emoji, emoji]);
+    expect(terminalRows("1\uFE0Fx").render(1)).toEqual(["1\uFE0F", "x"]);
+    expect(terminalRows("x⚙\uFE0F🏽").render(4)).toEqual(["x", "⚙\uFE0F🏽"]);
+  });
+
+  it("keeps a character whole when the color changes inside it", () => {
+    expect(terminalRows("\u001B[31me\u001B[39m\u0301x").render(1)).toEqual([
+      "\u001B[31me\u0301\u001B[0m",
+      "x",
+    ]);
+    expect(terminalRows("🇵\u001B[31m🇱x").render(2)).toEqual(["🇵🇱", "\u001B[31mx\u001B[0m"]);
+  });
+
+  it("reopens the colors of painted text on every row and line they reach", () => {
+    const painted = terminalRows("\u001B[1m\u001B[38;5;196mabcd\nef\u001B[39mg\u001B[22mh");
+
+    expect(painted.render(3)).toEqual([
+      "\u001B[1;38;5;196mabc\u001B[0m",
+      "\u001B[1;38;5;196md\u001B[0m",
+      "\u001B[1;38;5;196mef\u001B[0m\u001B[1mg\u001B[0m",
+      "h",
+    ]);
+    expect(painted.render(80)).toEqual([
+      "\u001B[1;38;5;196mabcd\u001B[0m",
+      "\u001B[1;38;5;196mef\u001B[0m\u001B[1mg\u001B[0mh",
+    ]);
+  });
+
+  it.each([
+    ["a newer color replaces the last one", "\u001B[31;44ma\u001B[92mb", "44;92"],
+    ["bold and dim stay on together", "\u001B[1ma\u001B[2mb", "1;2"],
+    ["an RGB color isn't read as attributes", "a\u001B[48;2;1;4;7mb", "48;2;1;4;7"],
+    ["an empty code resets", "\u001B[31ma\u001B[;4mb", "4"],
+  ])("knows that %s", (_rule, text, codes) => {
+    expect(terminalRows(text).render(1)[1]).toBe(`\u001B[${codes}mb\u001B[0m`);
+  });
+
+  it("spells out tabs, keeps blank lines and draws nothing for an empty text", () => {
+    expect(terminalRows("a\tb\r\n\nc").render(4)).toEqual(["a   ", "b", "", "c"]);
+    expect(terminalRows("").render(4)).toEqual([]);
+    expect(terminalRows("日x").render(0)).toEqual(["…", "x"]);
   });
 
   it("shows four lines collapsed, counts the rest and shows all of them expanded", () => {

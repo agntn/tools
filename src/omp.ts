@@ -14,7 +14,7 @@ import type {
 } from "@oh-my-pi/pi-coding-agent";
 
 import { throwWithCauses } from "./causes.ts";
-import { wrapRuns } from "./cells.ts";
+import { wrapRuns, type Run as StyledRun } from "./cells.ts";
 import { sanitizeText } from "./escapes.ts";
 import {
   indexTools,
@@ -24,9 +24,15 @@ import {
   type ToolDefinition,
   type ToolEffect,
 } from "./index.ts";
+import { paintedLines, paintRun } from "./painted.ts";
 import { hostContext } from "./updates.ts";
 
 type Component = ReturnType<NonNullable<OmpToolDefinition["renderCall"]>>;
+
+/** Rows OMP draws as they are, whatever width it asks for. */
+export interface TerminalRows {
+  render(width: number): readonly string[];
+}
 
 /** Glyphs a theme carries: on the theme itself before OMP 19.2, under `symbols` since. */
 interface ThemeGlyphs {
@@ -158,6 +164,18 @@ export function registerOmpTools(
   }
 }
 
+/**
+ * Painted text as the rows a custom `renderCall` or `renderResult` returns. Colors survive the
+ * wrap, tabs become three spaces, and an empty text draws nothing.
+ *
+ * @param text - Text you already sanitized, painted with the host theme.
+ * @returns {TerminalRows} Rows no wider than OMP asks for.
+ */
+export function terminalRows(text: string): TerminalRows {
+  const lines = text === "" ? [] : paintedLines(text.replaceAll("\t", "   "));
+  return wrappedRows(lines, paintRun);
+}
+
 /** One piece of a row: plain text, or text with the theme color it's drawn in. */
 type Run = string | { readonly text: string; readonly style: string };
 
@@ -166,19 +184,31 @@ type Run = string | { readonly text: string; readonly style: string };
  *
  * @param theme - Host theme.
  * @param lines - Lines of runs.
- * @returns {Component} Rows, wrapped once per width.
+ * @returns {Component} The rows.
  */
 function rows(theme: Theme, lines: readonly (readonly Run[])[]): Component {
+  return wrappedRows(
+    lines.map((line) => line.map(runOf)),
+    (run) => paint(theme, run),
+  );
+}
+
+/**
+ * @param lines - Lines of runs.
+ * @param painted - Puts a run in its color.
+ * @returns {TerminalRows} Rows, wrapped once per width.
+ */
+function wrappedRows(
+  lines: readonly (readonly StyledRun[])[],
+  painted: (run: StyledRun) => string,
+): TerminalRows {
   let drawn = { width: Number.NaN, rows: [] as readonly string[] };
   return {
     render(width) {
-      if (drawn.width === width) return drawn.rows;
-      const wrapped = lines.flatMap((line) =>
-        wrapRuns(line.map(runOf), Math.max(1, width)).map((row) =>
-          row.map((run) => paint(theme, run)).join(""),
-        ),
-      );
-      drawn = { width, rows: wrapped };
+      if (drawn.width !== width) {
+        const wrapped = lines.flatMap((line) => wrapRuns(line, Math.max(1, width)));
+        drawn = { width, rows: wrapped.map((row) => row.map(painted).join("")) };
+      }
       return drawn.rows;
     },
   };
