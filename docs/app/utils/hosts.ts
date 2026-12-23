@@ -275,7 +275,7 @@ export const CONCEPTS = [
   { key: "label", candidates: ["title", "label"] },
   { key: "schema", candidates: ["inputSchema", "parameters", "input"] },
   { key: "effect", candidates: ["annotations", "approval", "needsApproval"] },
-  { key: "prompt", candidates: ["promptSnippet"] },
+  { key: "prompt", candidates: ["promptSnippet", "summary"] },
   { key: "run", candidates: ["execute"] },
 ] as const;
 

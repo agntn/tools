@@ -55,7 +55,10 @@ export interface OmpRenderers {
 export interface OmpToolOptions {
   /** @deprecated Ignored. OMP 19.2 stopped exporting `Text`, so the adapter draws its own rows. */
   readonly Text?: unknown;
-  /** `"essential"` keeps every tool in OMP's top-level list. Left out, OMP hides them behind discovery. */
+  /**
+   * Leave it out: since OMP 19.1 each tool is a `bash` command with one line in the catalog.
+   * `"essential"` puts every full schema on every request.
+   */
   readonly loadMode?: OmpToolDefinition["loadMode"];
   /** Status-line renderers by tool name. */
   readonly renderers?: Readonly<Record<string, OmpRenderers>>;
@@ -100,6 +103,8 @@ function withoutIntent(tool: ToolDefinition, params: unknown): unknown {
  * Every tool says `strict: false`. OMP's OpenAI strict mode makes each optional field required
  * and nullable, so the model fills them all with junk, and the core refuses even the `null`.
  *
+ * A `snippet` goes out as `summary`. OMP reads it, though its extension types don't list it.
+ *
  * @param pi - OMP extension API.
  * @param tools - Tools to register.
  * @param options - Optional load mode and renderers.
@@ -122,6 +127,7 @@ export function registerOmpTools(
       name: tool.name,
       label: tool.title,
       description: tool.description,
+      ...(tool.snippet === undefined ? {} : { summary: tool.snippet }),
       parameters: Type.Unsafe<Record<string, unknown>>(wireSchema(tool)),
       approval: APPROVAL[tool.effect],
       loadMode: options.loadMode,
