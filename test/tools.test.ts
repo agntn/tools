@@ -253,6 +253,26 @@ describe("defineTool", () => {
     ).toThrow(/Type from @agntn\/tools/);
   });
 
+  it.each([
+    ["union", Type.Union([Type.Object({}), Type.Object({})])],
+    ["intersection", Type.Intersect([Type.Object({}), Type.Object({})])],
+  ])("rejects an input %s, which would break tools/list for every tool", (_kind, input) => {
+    expect(() =>
+      defineTool({
+        name: "demo_root",
+        title: "Root",
+        description: "x",
+        effect: "read",
+        input: input as never,
+        execute: () => ({ content: [], details: null }),
+      }),
+    ).toThrow(
+      new ToolDefinitionError(
+        'demo_root: input must be a JSON Schema object of type "object"; build it with Type.Object from @agntn/tools',
+      ),
+    );
+  });
+
   it("rejects an output schema MCP can't list", () => {
     const shape = Type.Object({ a: Type.String() });
     const outputs = [Type.String(), Object.assign(() => true, shape)];
