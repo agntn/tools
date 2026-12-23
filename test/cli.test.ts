@@ -80,24 +80,41 @@ async function run(argv: readonly string[], cli: CliOptions = options) {
 /* Sends raw lines to a fixture's `mcp` and waits for the answer to `id`. */
 async function exchange(cli: string, lines: readonly object[], id: number): Promise<unknown> {
   const child = spawn(process.execPath, [cli, "mcp"], { stdio: ["pipe", "pipe", "ignore"] });
-  const answer = new Promise<unknown>((resolve, reject) => {
-    let buffer = "";
-    child.on("error", reject);
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      buffer += chunk;
+  const answer = Promise.withResolvers<unknown>();
+  const closed = Promise.withResolvers<void>();
+  child.once("close", (code, signal) => {
+    closed.resolve();
+    answer.reject(
+      new Error(`MCP server exited (${signal ?? code}) before answering request ${id}`),
+    );
+  });
+  const timer = setTimeout(() => {
+    answer.reject(new Error(`MCP server didn't answer request ${id} within 4 seconds`));
+  }, 4000);
+  child.on("error", answer.reject);
+  child.stdin.on("error", answer.reject);
+  child.stdout.on("error", answer.reject);
+  child.stdout.setEncoding("utf8");
+  let buffer = "";
+  child.stdout.on("data", (chunk: string) => {
+    buffer += chunk;
+    try {
       for (const line of buffer.split("\n").slice(0, -1)) {
         const message = JSON.parse(line) as { id?: unknown };
-        if (message.id === id) resolve(message);
+        if (message.id === id) return answer.resolve(message);
       }
       buffer = buffer.slice(buffer.lastIndexOf("\n") + 1);
-    });
+    } catch (error) {
+      answer.reject(error);
+    }
   });
-  child.stdin.write(lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
   try {
-    return await answer;
+    child.stdin.write(lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+    return await answer.promise;
   } finally {
-    child.stdin.end();
+    clearTimeout(timer);
+    child.kill("SIGKILL");
+    await closed.promise;
   }
 }
 
@@ -2137,6 +2154,23 @@ describe("CLI process", () => {
     } finally {
       await client.close();
     }
+  });
+
+  it("times out before Vitest when the MCP server stays silent", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const answer = exchange(askFixture, [], 2);
+      vi.advanceTimersByTime(4999);
+      await expect(answer).rejects.toThrow("didn't answer request 2 within");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports a server exit without waiting for the reply deadline", async () => {
+    await expect(exchange(peerlessFixture, [], 2)).rejects.toThrow(
+      "exited (1) before answering request 2",
+    );
   });
 
   it("keeps a 2026 client on 2026 when a bare notification follows its discover", async () => {
