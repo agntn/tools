@@ -1958,6 +1958,20 @@ describe("CLI command groups", () => {
     expect(bare.exitCode).toBe(1);
   });
 
+  it.each([
+    { argv: ["--privatekey=secret", "echo"], name: "--privatekey", path: "demo" },
+    {
+      argv: ["servers", "--privatekey=secret", "list"],
+      name: "servers --privatekey",
+      path: "demo servers",
+    },
+    { argv: ["servers", "name=value"], name: "servers name=value", path: "demo servers" },
+  ])("quotes $name without an inline option value", async ({ argv, name, path }) => {
+    expect((await run(argv, grouped)).stderr).toBe(
+      `Unknown command "${name}"\nRun ${path} --help for the commands\n`,
+    );
+  });
+
   it("names an unknown second word with its group", async () => {
     const typo = await run(["servers", "lsit"], grouped);
     expect(typo.stderr).toBe(
