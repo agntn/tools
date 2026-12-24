@@ -1002,7 +1002,8 @@ function unknownOption(options: Readonly<Record<string, Field | "json">>, word: 
   const takes = flags.length > 0 ? flags.join(", ") : "no options";
   const equals = word.indexOf("=");
   const name = equals < 0 ? word : word.slice(0, equals);
-  return `Invalid arguments: unknown option ${JSON.stringify(name)}; takes ${takes}`;
+  const shown = equals >= 0 && !word.startsWith("--") ? `${name}=…` : name;
+  return `Invalid arguments: unknown option ${JSON.stringify(shown)}; takes ${takes}`;
 }
 
 /**

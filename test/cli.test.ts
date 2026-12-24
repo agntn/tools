@@ -1160,7 +1160,7 @@ describe("CLI short flags and rest", () => {
     const tool = find(hints);
     const execute = vi.spyOn(tool, "execute");
     expect((await run(["find", "-p=osm", "Warsaw"], cli(tool))).stderr).toBe(
-      `Invalid arguments: unknown option "-p"; ${takes}\n`,
+      `Invalid arguments: unknown option "-p=…"; ${takes}\n`,
     );
     for (const word of ["-pfoo", "-xn", "-provider"]) {
       expect((await run(["find", word, "Warsaw"], cli(tool))).stderr).toBe(
