@@ -703,9 +703,11 @@ describe("CLI commands", () => {
 
   it("rejects an unknown option, a repeated one and an extra positional before calling the tool", async () => {
     const execute = vi.spyOn(echo, "execute");
-    expect((await run(["echo", "hi", "--tims", "2"])).stderr).toBe(
-      'Invalid arguments: unknown option "--tims"; takes --mode, --times, --spaced, --json\n',
-    );
+    for (const args of [["--tims", "2"], ["--tims=token=abc"], ["--tims="]]) {
+      expect((await run(["echo", "hi", ...args])).stderr).toBe(
+        'Invalid arguments: unknown option "--tims"; takes --mode, --times, --spaced, --json\n',
+      );
+    }
     expect((await run(["echo", "hi", "--times", "2", "--times", "3"])).stderr).toBe(
       "Invalid arguments: --times given more than once\n",
     );
@@ -1157,7 +1159,10 @@ describe("CLI short flags and rest", () => {
   it("takes a short flag only as a whole word", async () => {
     const tool = find(hints);
     const execute = vi.spyOn(tool, "execute");
-    for (const word of ["-pfoo", "-xn", "-provider", "-p=osm"]) {
+    expect((await run(["find", "-p=osm", "Warsaw"], cli(tool))).stderr).toBe(
+      `Invalid arguments: unknown option "-p=…"; ${takes}\n`,
+    );
+    for (const word of ["-pfoo", "-xn", "-provider"]) {
       expect((await run(["find", word, "Warsaw"], cli(tool))).stderr).toBe(
         `Invalid arguments: unknown option ${JSON.stringify(word)}; ${takes}\n`,
       );
@@ -1951,6 +1956,20 @@ describe("CLI command groups", () => {
     expect(bare.stderr).toContain("USAGE demo servers <command> [OPTIONS]");
     expect(bare.stderr).toContain("No command specified\n");
     expect(bare.exitCode).toBe(1);
+  });
+
+  it.each([
+    { argv: ["--privatekey=secret", "echo"], name: "--privatekey", path: "demo" },
+    {
+      argv: ["servers", "--privatekey=secret", "list"],
+      name: "servers --privatekey",
+      path: "demo servers",
+    },
+    { argv: ["servers", "name=value"], name: "servers name=value", path: "demo servers" },
+  ])("quotes $name without an inline option value", async ({ argv, name, path }) => {
+    expect((await run(argv, grouped)).stderr).toBe(
+      `Unknown command "${name}"\nRun ${path} --help for the commands\n`,
+    );
   });
 
   it("names an unknown second word with its group", async () => {

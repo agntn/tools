@@ -989,6 +989,18 @@ function positionalAsFlag(fields: readonly Field[], word: string): string | unde
 }
 
 /**
+ * @param word - The word rejected as a command or option.
+ * @returns {string} The spelling without the value. Keep `-p=…` distinct from a valid `-p`.
+ */
+function diagnosticWord(word: string): string {
+  if (!word.startsWith("-")) return word;
+  const equals = word.indexOf("=");
+  if (equals < 0) return word;
+  const name = word.slice(0, equals);
+  return word.startsWith("--") ? name : `${name}=…`;
+}
+
+/**
  * @param options - Option fields by flag, and `--json` when the command takes it.
  * @param word - The command line word that names no option.
  * @returns {string} The failure, with every flag the help shows.
@@ -1000,7 +1012,7 @@ function unknownOption(options: Readonly<Record<string, Field | "json">>, word: 
       each === "json" || each.short === undefined ? `--${flag}` : `--${flag} (-${each.short})`,
     );
   const takes = flags.length > 0 ? flags.join(", ") : "no options";
-  return `Invalid arguments: unknown option ${JSON.stringify(word)}; takes ${takes}`;
+  return `Invalid arguments: unknown option ${JSON.stringify(diagnosticWord(word))}; takes ${takes}`;
 }
 
 /**
@@ -1863,7 +1875,7 @@ async function dispatchIn(
   const entry = findEntry(scope.entries, first);
   if (entry === undefined) {
     fail([
-      `Unknown command ${JSON.stringify([...scope.words, first].join(" "))}`,
+      `Unknown command ${JSON.stringify([...scope.words, diagnosticWord(first)].join(" "))}`,
       `Run ${scopePath(options, scope)} --help for the commands`,
     ]);
   } else if ("scope" in entry) {
