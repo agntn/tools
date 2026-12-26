@@ -1179,7 +1179,13 @@ describe("CLI short flags and rest", () => {
     ["-provider", "-p…"],
     ["-pfoo=bar", "-p…"],
     ["-n2", "-n…"],
-  ])("rejects %s without printing the attached value", async (word, shown) => {
+    ["-xpfoo", "-xp…"],
+    ["-xpfoo=bar", "-xp…"],
+    ["-xp=foo", "-xp=…"],
+    ["-xxn2", "-xxn…"],
+    ["-hxpfoo", "-hxp…"],
+    ["-xzpfoo", "-xzpfoo"],
+  ])("rejects %s and shows %s in the error", async (word, shown) => {
     const tool = find(hints);
     const execute = vi.spyOn(tool, "execute");
     expect(await run(["find", word, "Warsaw"], cli(tool))).toEqual({
