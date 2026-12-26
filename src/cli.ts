@@ -989,11 +989,17 @@ function positionalAsFlag(fields: readonly Field[], word: string): string | unde
 }
 
 /**
- * @param word - The word rejected as a command or option.
- * @returns {string} The spelling without the value. Keep `-p=…` distinct from a valid `-p`.
+ * Before the command, even `-kind` might carry a value.
+ * @param word - Rejected command or option.
+ * @param options - The command's flags, when known.
+ * @returns {string} The spelling without the value.
  */
-function diagnosticWord(word: string): string {
+function diagnosticWord(word: string, options?: Readonly<Record<string, Field | "json">>): string {
   if (!word.startsWith("-")) return word;
+  if (word.length > 2 && word[2] !== "=" && SHORT_FLAG.test(word.charAt(1))) {
+    const flag = word.slice(0, 2);
+    if (options === undefined || wordKind(flag, options) === "valued") return `${flag}…`;
+  }
   const equals = word.indexOf("=");
   if (equals < 0) return word;
   const name = word.slice(0, equals);
@@ -1012,7 +1018,7 @@ function unknownOption(options: Readonly<Record<string, Field | "json">>, word: 
       each === "json" || each.short === undefined ? `--${flag}` : `--${flag} (-${each.short})`,
     );
   const takes = flags.length > 0 ? flags.join(", ") : "no options";
-  return `Invalid arguments: unknown option ${JSON.stringify(diagnosticWord(word))}; takes ${takes}`;
+  return `Invalid arguments: unknown option ${JSON.stringify(diagnosticWord(word, options))}; takes ${takes}`;
 }
 
 /**
