@@ -1162,17 +1162,31 @@ describe("CLI short flags and rest", () => {
     expect((await run(["find", "-p=osm", "Warsaw"], cli(tool))).stderr).toBe(
       `Invalid arguments: unknown option "-p=…"; ${takes}\n`,
     );
-    for (const word of ["-pfoo", "-xn", "-provider"]) {
-      expect((await run(["find", word, "Warsaw"], cli(tool))).stderr).toBe(
-        `Invalid arguments: unknown option ${JSON.stringify(word)}; ${takes}\n`,
-      );
-    }
+    expect((await run(["find", "-xn", "Warsaw"], cli(tool))).stderr).toBe(
+      `Invalid arguments: unknown option "-xn"; ${takes}\n`,
+    );
     expect((await run(["find", "Warsaw", "-p", "a", "--provider", "b"], cli(tool))).stderr).toBe(
       "Invalid arguments: --provider given more than once\n",
     );
     expect((await run(["find", "Warsaw", "-p"], cli(tool))).stderr).toBe(
       "Invalid arguments: --provider needs a value\n",
     );
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["-pfoo", "-p…"],
+    ["-provider", "-p…"],
+    ["-pfoo=bar", "-p…"],
+    ["-n2", "-n…"],
+  ])("rejects %s without printing the attached value", async (word, shown) => {
+    const tool = find(hints);
+    const execute = vi.spyOn(tool, "execute");
+    expect(await run(["find", word, "Warsaw"], cli(tool))).toEqual({
+      stdout: "",
+      stderr: `Invalid arguments: unknown option "${shown}"; ${takes}\n`,
+      exitCode: 1,
+    });
     expect(execute).not.toHaveBeenCalled();
   });
 
@@ -1960,6 +1974,9 @@ describe("CLI command groups", () => {
 
   it.each([
     { argv: ["--privatekey=secret", "echo"], name: "--privatekey", path: "demo" },
+    { argv: ["-kinert", "echo"], name: "-k…", path: "demo" },
+    { argv: ["-k=inert", "echo"], name: "-k=…", path: "demo" },
+    { argv: ["servers", "-Kfoo=bar", "list"], name: "servers -K…", path: "demo servers" },
     {
       argv: ["servers", "--privatekey=secret", "list"],
       name: "servers --privatekey",
