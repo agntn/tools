@@ -989,6 +989,24 @@ function positionalAsFlag(fields: readonly Field[], word: string): string | unde
 }
 
 /**
+ * Even a rejected group can carry a value. Stop at the first unfamiliar flag.
+ * @param word - Rejected option with one leading dash.
+ * @param options - The command's flags.
+ * @returns {number} The first hidden character, or -1 if there's nothing to hide.
+ */
+function shortValueStart(word: string, options: Readonly<Record<string, Field | "json">>): number {
+  const fields = Object.values(options);
+  for (let i = 1; i < word.length - 1; i++) {
+    const letter = word.charAt(i);
+    if (letter === "h") continue;
+    const field = fields.find((each): each is Field => each !== "json" && each.short === letter);
+    if (field === undefined) break;
+    if (field.kind !== "boolean") return i + 1;
+  }
+  return -1;
+}
+
+/**
  * Before the command, even `-kind` might carry a value.
  * @param word - Rejected command or option.
  * @param options - The command's flags, when known.
@@ -996,9 +1014,9 @@ function positionalAsFlag(fields: readonly Field[], word: string): string | unde
  */
 function diagnosticWord(word: string, options?: Readonly<Record<string, Field | "json">>): string {
   if (!word.startsWith("-")) return word;
-  if (word.length > 2 && word[2] !== "=" && SHORT_FLAG.test(word.charAt(1))) {
-    const flag = word.slice(0, 2);
-    if (options === undefined || wordKind(flag, options) === "valued") return `${flag}…`;
+  if (word.length > 2 && SHORT_FLAG.test(word.charAt(1))) {
+    const start = options === undefined ? 2 : shortValueStart(word, options);
+    if (start !== -1 && word[start] !== "=") return `${word.slice(0, start)}…`;
   }
   const equals = word.indexOf("=");
   if (equals < 0) return word;
