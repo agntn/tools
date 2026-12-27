@@ -168,6 +168,8 @@ export interface ToolDefinition<
   /** Pi `promptGuidelines`. Must not promise anything `description` lacks. */
   readonly guidelines?: readonly string[];
   readonly effect: ToolEffect;
+  /** Skip approval only when these arguments guarantee a read. */
+  readOnlyWhen?(input: Static<Input>): boolean;
   /** Repeating the call with the same input has no further effect. Defaults to `effect === "read"`. */
   readonly idempotent?: boolean;
   /** The call reaches outside the local machine. */
@@ -204,7 +206,15 @@ export function defineTool<
   const Input extends TObject,
   Details,
   const Name extends string = string,
->(tool: ToolDefinition<Input, Details, Name>): ToolDefinition<Input, Details, Name> {
+>(
+  tool: ToolDefinition<Input, Details, Name> & { readonly readOnlyWhen?: undefined },
+): ToolDefinition<Input, Details, Name> & { readonly readOnlyWhen?: undefined };
+export function defineTool<
+  const Input extends TObject,
+  Details,
+  const Name extends string = string,
+>(tool: ToolDefinition<Input, Details, Name>): ToolDefinition<Input, Details, Name>;
+export function defineTool(tool: ToolDefinition): ToolDefinition {
   if (!TOOL_NAME.test(tool.name)) {
     throw new ToolDefinitionError(`Tool name ${JSON.stringify(tool.name)} must match ${TOOL_NAME}`);
   }

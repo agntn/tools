@@ -49,7 +49,7 @@ export type AiToolOutput<Details> = OutputDetails<Details> & {
 /**
  * Converts one tool, keeping its input and details types.
  *
- * A tool whose `effect` isn't `read` waits for approval, unless the caller's `toolApproval`
+ * Calls that aren't reads wait for approval, unless the caller's `toolApproval`
  * says otherwise. A result with `isError` throws its text, which the AI SDK reports to the
  * model as a tool error, the same as an executor that throws. The model reads
  * `text` and the images, as on every other host, not the details spelled out a second time.
@@ -65,7 +65,14 @@ export function toAiTool<Input extends TObject, Details>(
   const built = tool({
     title: definition.title,
     description: definition.description,
-    needsApproval: definition.effect !== "read",
+    needsApproval:
+      definition.effect !== "read" &&
+      (definition.readOnlyWhen
+        ? (input: unknown) => {
+            const checked = validateInput(definition, input);
+            return !checked.ok || definition.readOnlyWhen?.(checked.value) !== true;
+          }
+        : true),
     inputSchema: jsonSchema<unknown>(wireSchema(definition), {
       validate(value) {
         const checked = validateInput(definition, value);
