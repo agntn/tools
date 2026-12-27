@@ -1282,10 +1282,42 @@ function fieldValue(field: Field, raw: string | boolean): { value: unknown } | {
     return text === undefined ? { error: "stdin is not UTF-8 text" } : { value: text };
   }
   if (typeof raw !== "string") return { value: raw };
-  if (field.kind === "number") return numberValue(field.schema.type === "integer", raw);
-  if (field.kind === "string") return { value: wordValue(field.schema, raw) };
-  if (field.kind !== "json") return { value: raw };
-  return jsonValue(field.schema, raw);
+  const read = readWord(field, raw);
+  if ("value" in read && roundedInteger(raw, read.value)) {
+    if (Value.Check(field.schema, raw)) return { value: raw };
+    return { error: "cannot represent this integer exactly" };
+  }
+  return read;
+}
+
+/**
+ * @param field - Field the word belongs to.
+ * @param word - One argument.
+ * @returns {{ value: unknown } | { error: string }} The reading before the precision check.
+ */
+function readWord(field: Field, word: string): { value: unknown } | { error: string } {
+  if (field.kind === "number") return numberValue(field.schema.type === "integer", word);
+  if (field.kind === "string") return { value: wordValue(field.schema, word) };
+  if (field.kind !== "json") return { value: word };
+  return jsonValue(field.schema, word);
+}
+
+/**
+ * Beyond the safe range, some integers still fit. Compare the digits, not `String(value)`,
+ * which can round the number a second time.
+ *
+ * @param word - One argument, possibly read through JSON.
+ * @param value - What the tool would receive.
+ * @returns {boolean} Whether a decimal integer changed on the way in.
+ */
+function roundedInteger(word: string, value: unknown): boolean {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    !Number.isSafeInteger(value) &&
+    DECIMAL_INTEGER.test(word.trim()) &&
+    BigInt(word) !== BigInt(value)
+  );
 }
 
 /**
