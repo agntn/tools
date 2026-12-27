@@ -109,6 +109,27 @@ function* graphemeRuns(runs: readonly Run[]): Generator<Run> {
  * @returns {Run[][]} The rows, at least one.
  */
 export function wrapRuns(runs: readonly Run[], width: number): Run[][] {
+  const run = runs[0];
+  if (
+    runs.length !== 1 ||
+    !run ||
+    width < 1 ||
+    !Number.isInteger(width) ||
+    !/^[ -~]+$/u.test(run.text)
+  )
+    return wrapGraphemes(runs, width);
+  const rows: Run[][] = [];
+  for (let at = 0; at < run.text.length; at += width)
+    rows.push([{ text: run.text.slice(at, at + width), style: run.style }]);
+  return rows;
+}
+
+/**
+ * @param runs - Styles can change inside a grapheme.
+ * @param width - Cells per row.
+ * @returns {Run[][]} Rows of whole graphemes.
+ */
+function wrapGraphemes(runs: readonly Run[], width: number): Run[][] {
   const rows: Run[][] = [];
   let row: Run[] = [];
   let used = 0;
