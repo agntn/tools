@@ -235,6 +235,24 @@ describe("CLI commands", () => {
     expect((await scaled("-5", "1e3")).stdout).toBe('{"count":-5,"factor":1000}\n');
     expect((await scaled("+007", "-.5")).stdout).toBe('{"count":7,"factor":-0.5}\n');
     expect((await scaled("2", "2.")).stdout).toBe('{"count":2,"factor":2}\n');
+    expect((await scaled("+09007199254740992")).stdout).toBe(
+      '{"count":9007199254740992,"factor":1}\n',
+    );
+    for (const count of [
+      "9007199254740993",
+      "-9007199254740993",
+      "+09007199254740993",
+      "1000000000000000100",
+    ]) {
+      expect(await scaled(count)).toEqual({
+        stdout: "",
+        stderr: "Invalid arguments at --count: cannot represent this integer exactly\n",
+        exitCode: 1,
+      });
+    }
+    expect((await scaled("1", "9007199254740993")).stderr).toBe(
+      "Invalid arguments at --factor: cannot represent this integer exactly\n",
+    );
     for (const count of [
       "1.5",
       "2.9",
@@ -319,6 +337,12 @@ describe("CLI commands", () => {
     ).toBe('{"level":2,"depth":2,"page":3,"step":0.5}\n');
     expect((await picked("--floor", "2", "--code", "2")).stdout).toBe('{"floor":2,"code":2}\n');
     expect((await picked("--code", "ab")).stdout).toBe('{"code":"ab"}\n');
+    expect((await picked("--label", "9007199254740993")).stdout).toBe(
+      '{"label":"9007199254740993"}\n',
+    );
+    expect((await picked("--limit", "9007199254740993")).stderr).toBe(
+      "Invalid arguments at --limit: cannot represent this integer exactly\n",
+    );
     expect((await picked("--level", "2.0")).stderr).toBe(
       "Invalid arguments at --level: must be one of 1, 2\n",
     );
@@ -342,6 +366,9 @@ describe("CLI commands", () => {
             Type.Array(Type.String(), { minItems: 1 }),
           ]),
           number: Type.Optional(Type.Union([Type.Integer(), Type.Array(Type.Integer())])),
+          ref: Type.Optional(
+            Type.Union([Type.Integer(), Type.String(), Type.Array(Type.String())]),
+          ),
           mode: Type.Optional(Type.Union([Type.Enum(["all"]), Type.Array(Type.String())])),
           filter: Type.Optional(
             Type.Union([
@@ -362,6 +389,12 @@ describe("CLI commands", () => {
 
     expect((await resolved("--thread-id", "PRRT_abc", "--number", "391")).stdout).toBe(
       '{"threadId":"PRRT_abc","number":391}\n',
+    );
+    expect((await resolved("--thread-id", "a", "--number", " 9007199254740993 ")).stderr).toBe(
+      "Invalid arguments at --number: cannot represent this integer exactly\n",
+    );
+    expect((await resolved("--thread-id", "a", "--ref", "9007199254740993")).stdout).toBe(
+      '{"threadId":"a","ref":"9007199254740993"}\n',
     );
     expect((await resolved("--thread-id", "123", "--mode", "all")).stdout).toBe(
       '{"threadId":"123","mode":"all"}\n',
