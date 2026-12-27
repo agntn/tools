@@ -26,11 +26,21 @@ export interface AiToolImage {
   mimeType: string;
 }
 
+type ReservedField = (typeof ADDED_FIELDS)[number];
+
+type OutputDetails<D> = D extends object
+  ? D extends { text: unknown } | { images: unknown }
+    ? { details: D }
+    : Extract<ReservedField, keyof D> extends never
+      ? D
+      : Omit<D, ReservedField> | { details: D }
+  : { details: D };
+
 /**
  * What an AI SDK tool returns: the executor's details with the text MCP
  * clients read. Your code gets the whole object, the model reads `text` and `images`.
  */
-export type AiToolOutput<Details> = (Details extends object ? Details : { details: Details }) & {
+export type AiToolOutput<Details> = OutputDetails<Details> & {
   text: string;
   /** The result's image blocks, present only when it has some. */
   images?: AiToolImage[];
@@ -69,7 +79,7 @@ export function toAiTool<Input extends TObject, Details>(
       const result = await invokeTool(definition, input, context).catch(throwWithCauses);
       const text = resultText(result);
       if (result.isError) throw new Error(text);
-      return aiOutput(definition.name, result, text);
+      return aiOutput(definition, result, text);
     },
     toModelOutput: ({ output }) => modelOutput(output),
   });
@@ -82,13 +92,13 @@ const ADDED_FIELDS = ["text", "images"] as const;
 /**
  * Builds what `execute` returns: the details with the text, and the images when there are any.
  *
- * @param name - Tool name, for the error.
+ * @param definition - The tool that just ran.
  * @param result - Result of a call that did not fail.
  * @param text - Its text blocks, joined.
  * @returns {object} The {@link AiToolOutput} of the call.
- * @throws {ToolDefinitionError} When the details already have `text` or `images`.
+ * @throws {ToolDefinitionError} When a read returns details with `text` or `images`.
  */
-function aiOutput(name: string, result: ToolResult, text: string): object {
+function aiOutput(definition: ToolDefinition, result: ToolResult, text: string): object {
   const images = result.content.flatMap((block) =>
     block.type === "image" ? [{ data: block.data, mimeType: block.mimeType }] : [],
   );
@@ -97,8 +107,10 @@ function aiOutput(name: string, result: ToolResult, text: string): object {
   if (typeof details !== "object" || details === null) return { details, ...added };
   const taken = ADDED_FIELDS.find((field) => Object.hasOwn(details, field));
   if (taken !== undefined) {
+    // A tool error here could make the model repeat a finished write.
+    if (definition.effect !== "read") return { details, ...added };
     throw new ToolDefinitionError(
-      `${name}: details must not have their own ${taken} field, the AI SDK output adds one`,
+      `${definition.name}: details must not have their own ${taken} field, the AI SDK output adds one`,
     );
   }
   return { ...details, ...added };
