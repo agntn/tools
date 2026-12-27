@@ -3,6 +3,9 @@
 /** Cuts text between the characters a terminal draws, so an emoji stays whole. */
 let graphemes: Intl.Segmenter | undefined;
 
+/** One cell per code unit, as long as the whole line qualifies. */
+const PRINTABLE_ASCII = /^[ -~]+$/u;
+
 /** Pictographs, `↗` and `⚙` included, which some terminals draw wide without being asked to. */
 const PICTOGRAPH = /^[\p{Extended_Pictographic}\u{1F000}-\u{1FAFF}]$/u;
 
@@ -68,6 +71,11 @@ function hostCells(grapheme: string): number {
  * @returns {{ text: string; cells: number }} The graphemes that fit and the cells they take.
  */
 export function fitLine(text: string, room: number): { text: string; cells: number } {
+  if (text.length === 0 || room <= 0) return { text: "", cells: 0 };
+  if (Number.isInteger(room) && PRINTABLE_ASCII.test(text)) {
+    const cells = Math.min(text.length, room);
+    return { text: text.slice(0, cells), cells };
+  }
   let fitted = "";
   let used = 0;
   graphemes ??= new Intl.Segmenter();
@@ -115,7 +123,7 @@ export function wrapRuns(runs: readonly Run[], width: number): Run[][] {
     !run ||
     width < 1 ||
     !Number.isInteger(width) ||
-    !/^[ -~]+$/u.test(run.text)
+    !PRINTABLE_ASCII.test(run.text)
   )
     return wrapGraphemes(runs, width);
   const rows: Run[][] = [];
