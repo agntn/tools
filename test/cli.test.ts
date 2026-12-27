@@ -1050,34 +1050,32 @@ describe("CLI progress", () => {
     });
   });
 
+  const wide = defineTool({
+    name: "demo_wide",
+    title: "Wide",
+    description: "Report progress in wide characters.",
+    effect: "read",
+    input: Type.Object({}),
+    execute(_input, { progress }) {
+      progress?.("123456e\u0301!");
+      progress?.("日本語のテキスト");
+      progress?.("👍🏽 ok");
+      progress?.("1\uFE0F\u20E32\uFE0F\u20E33\uFE0F\u20E34\uFE0F\u20E3");
+      progress?.("");
+      return { content: [{ type: "text", text: "done" }], details: null };
+    },
+  });
+  const wideCli = { ...options, tools: [...demoTools, wide] };
+
   it("counts the cells wide characters and emoji take, and an empty line clears", async () => {
-    const wide = defineTool({
-      name: "demo_wide",
-      title: "Wide",
-      description: "Report progress in wide characters.",
-      effect: "read",
-      input: Type.Object({}),
-      execute(_input, { progress }) {
-        progress?.("日本語のテキスト");
-        progress?.("👍🏽 ok");
-        progress?.("1\uFE0F\u20E32\uFE0F\u20E33\uFE0F\u20E34\uFE0F\u20E3");
-        progress?.("");
-        return { content: [{ type: "text", text: "done" }], details: null };
-      },
-    });
-    expect(
-      await runOnTerminal({ tty: true, columns: 8 }, ["wide"], {
-        ...options,
-        tools: [...demoTools, wide],
-      }),
-    ).toEqual({
+    expect(await runOnTerminal({ tty: true, columns: 8 }, ["wide"], wideCli)).toEqual({
       stdout: "done\n",
-      stderr: `日本語\r${" ".repeat(6)}\r👍🏽 ok\r${" ".repeat(7)}\r1\uFE0F\u20E32\uFE0F\u20E33\uFE0F\u20E3\r${" ".repeat(6)}\r`,
+      stderr: `123456e\u0301\r${" ".repeat(7)}\r日本語\r${" ".repeat(6)}\r👍🏽 ok\r${" ".repeat(7)}\r1\uFE0F\u20E32\uFE0F\u20E33\uFE0F\u20E3\r${" ".repeat(6)}\r`,
       exitCode: undefined,
     });
   });
 
-  it("builds the grapheme segmenter on the first progress line, once", async () => {
+  it("waits for non-ASCII progress before building the grapheme segmenter", async () => {
     const original = Intl.Segmenter;
     let built = 0;
     class CountedSegmenter extends original {
@@ -1098,7 +1096,9 @@ describe("CLI progress", () => {
       Object.assign(process.stderr, { isTTY: true, columns: 80 });
       try {
         await fresh.createCli(cli).run(["slow"]);
-        await fresh.createCli(cli).run(["slow"]);
+        expect(built).toBe(0);
+        await fresh.createCli(wideCli).run(["wide"]);
+        await fresh.createCli(wideCli).run(["wide"]);
       } finally {
         Object.assign(process.stderr, before);
       }
