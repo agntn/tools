@@ -2096,15 +2096,19 @@ describe("CLI process", () => {
     expect(bad.stderr).not.toContain("\u001B[");
   });
 
-  it("writes no escape sequences in usage or errors", () => {
-    const env: NodeJS.ProcessEnv = { ...process.env, TERM: "xterm-256color", FORCE_COLOR: "1" };
-    for (const argv of [["--help"], ["echo", "--help"], ["nope"], []]) {
-      const answer = spawnSync(process.execPath, [plainFixture, ...argv], {
-        env,
-        encoding: "utf8",
-      });
-      expect(`${answer.stdout}${answer.stderr}`).not.toContain(String.fromCodePoint(0x1b));
-    }
+  it.each([
+    { argv: ["--help"], status: 0, text: "USAGE demo <command>" },
+    { argv: ["echo", "--help"], status: 0, text: "USAGE demo echo" },
+    { argv: ["nope"], status: 1, text: 'Unknown command "nope"' },
+    { argv: [], status: 1, text: "No command specified" },
+  ])("writes no escape sequences for $argv", ({ argv, status, text }) => {
+    const answer = spawnSync(process.execPath, [plainFixture, ...argv], {
+      env: { ...process.env, NO_COLOR: undefined, TERM: "xterm-256color", FORCE_COLOR: "1" },
+      encoding: "utf8",
+    });
+    expect(answer.status).toBe(status);
+    expect(status === 0 ? answer.stdout : answer.stderr).toContain(text);
+    expect(`${answer.stdout}${answer.stderr}`).not.toContain(String.fromCodePoint(0x1b));
   });
 
   it("keeps a forged command word on one line", () => {
