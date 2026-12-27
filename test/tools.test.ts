@@ -2553,6 +2553,23 @@ describe("OMP adapter", () => {
     expect(terminalRows("x⚙\uFE0F🏽").render(4)).toEqual(["x", "⚙\uFE0F🏽"]);
   });
 
+  it("wraps a long ASCII line within the redraw budget", () => {
+    const row = "0123456789".repeat(8);
+    const line = terminalRows(row.repeat(819) + "tail");
+    const start = process.threadCpuUsage();
+    for (let i = 0; i < 16; i++) line.render(81 - (i % 2));
+    const { user, system } = process.threadCpuUsage(start);
+    expect(line.render(80)).toEqual([...Array.from({ length: 819 }, () => row), "tail"]);
+    expect(user + system).toBeLessThan(100_000);
+  });
+
+  it("reopens a single ASCII style without adding a blank row", () => {
+    expect(terminalRows("\u001B[31mab ~").render(2)).toEqual([
+      "\u001B[31mab\u001B[0m",
+      "\u001B[31m ~\u001B[0m",
+    ]);
+  });
+
   it("keeps a character whole when the color changes inside it", () => {
     expect(terminalRows("\u001B[31me\u001B[39m\u0301x").render(1)).toEqual([
       "\u001B[31me\u0301\u001B[0m",
