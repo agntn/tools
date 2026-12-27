@@ -2058,6 +2058,41 @@ describe("AI SDK adapter", () => {
     expect((plain as Error).cause).toBeUndefined();
   });
 
+  it.for([
+    ["write", { text: "full article", id: 1 }],
+    ["destructive", { images: ["deleted.png"] }],
+    ["exec", { text: "stdout", images: ["plot.png"] }],
+  ] as const)(
+    "keeps a completed %s result when details use SDK fields",
+    async ([effect, details]) => {
+      let calls = 0;
+      const tool = toAiTool(
+        defineTool({
+          name: "demo_save",
+          title: "Save",
+          description: "Save the result",
+          effect,
+          input: Type.Object({}),
+          execute() {
+            calls++;
+            return { content: [{ type: "text", text: "done" }], details };
+          },
+        }),
+      );
+      if (!tool.execute) throw new Error("tool not executable");
+
+      const output = await tool.execute({}, { toolCallId: "1", messages: [], context: {} });
+      expect(output).toEqual({ text: "done", details });
+      expect(calls).toBe(1);
+    },
+  );
+
+  it("types an optional text field on both sides of the collision", () => {
+    type Result = AiToolOutput<{ id: number; text?: string }>;
+    expectTypeOf<{ id: number; text: string }>().toExtend<Result>();
+    expectTypeOf<{ details: { id: number; text: string }; text: string }>().toExtend<Result>();
+  });
+
   it.each(["text", "images"])(
     "refuses details with their own %s field instead of overwriting it",
     async (field) => {
