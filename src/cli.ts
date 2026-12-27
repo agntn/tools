@@ -1247,14 +1247,13 @@ function parseJsonWord(word: string): { value: unknown } | { error: string } | u
   ): unknown => {
     if (context?.source !== undefined && problem === undefined) {
       const loss = precisionLoss(context.source, value);
-      if (loss === "underflow") problem = "a nonzero number in this JSON rounds to zero";
-      else if (loss === "integer") problem = "cannot represent an integer in this JSON exactly";
+      if (loss !== undefined) problem = JSON_NUMBER_ERRORS[loss];
     }
     return value;
   };
   try {
-    // A short fraction needs a three-digit negative exponent to reach zero.
-    const check = /^\s*[[{]/u.test(word) && /\d{16}|[eE]-\d{3}/u.test(word);
+    // With fewer than 16 digits, reaching zero or infinity takes at least three exponent digits.
+    const check = /^\s*[[{]/u.test(word) && /\d{16}|[eE][+-]?\d{3}/u.test(word);
     const value: unknown = JSON.parse(word, check ? revive : undefined);
     return problem === undefined ? { value } : { error: problem };
   } catch (error) {
@@ -1316,12 +1315,7 @@ function fieldValue(field: Field, raw: string | boolean): { value: unknown } | {
   const loss = precisionLoss(raw, read.value);
   if (loss === undefined) return read;
   if (Value.Check(field.schema, raw)) return { value: raw };
-  return {
-    error:
-      loss === "underflow"
-        ? "nonzero number rounds to zero"
-        : "cannot represent this integer exactly",
-  };
+  return { error: NUMBER_ERRORS[loss] };
 }
 
 /**
@@ -1336,19 +1330,33 @@ function readWord(field: Field, word: string): { value: unknown } | { error: str
   return jsonValue(field.schema, word);
 }
 
+const NUMBER_ERRORS = {
+  underflow: "nonzero number rounds to zero",
+  overflow: "number exceeds the finite range",
+  integer: "cannot represent this integer exactly",
+};
+
+const JSON_NUMBER_ERRORS = {
+  underflow: "a nonzero number in this JSON rounds to zero",
+  overflow: "a number in this JSON exceeds the finite range",
+  integer: "cannot represent an integer in this JSON exactly",
+};
+
 /**
  * Beyond the safe range, some integers still fit. Compare the digits, not `String(value)`,
  * which can round the number a second time.
  *
  * @param word - One argument, possibly read through JSON.
  * @param value - What the tool would receive.
- * @returns {string | undefined} What changed: a nonzero number became zero or an integer rounded.
+ * @returns {string | undefined} Where the parsed number lost the original value.
  */
-function precisionLoss(word: string, value: unknown): "underflow" | "integer" | undefined {
+function precisionLoss(word: string, value: unknown): keyof typeof NUMBER_ERRORS | undefined {
   if (typeof value !== "number") return undefined;
   if (value === 0) return /^[^eE]*[1-9]/u.test(word) ? "underflow" : undefined;
-  if (Number.isSafeInteger(value) || !DECIMAL_INTEGER.test(word.trim())) return undefined;
-  return !Number.isFinite(value) || BigInt(word) !== BigInt(value) ? "integer" : undefined;
+  if (Number.isSafeInteger(value)) return undefined;
+  const integer = DECIMAL_INTEGER.test(word.trim());
+  if (!Number.isFinite(value)) return integer ? "integer" : "overflow";
+  return integer && BigInt(word) !== BigInt(value) ? "integer" : undefined;
 }
 
 /**
