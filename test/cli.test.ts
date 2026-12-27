@@ -229,6 +229,19 @@ describe("CLI commands", () => {
     );
   });
 
+  it("refuses a JSON fraction that rounds to zero before integer validation", async () => {
+    const execute = vi.spyOn(measure, "execute");
+    for (const weight of ["1e-400", "-2E-324", `0.${"0".repeat(324)}1`]) {
+      expect(await run(["measure", "ab", "--weights", `{"x":${weight}}`])).toEqual({
+        stdout: "",
+        stderr: "Invalid arguments at --weights: a nonzero number in this JSON rounds to zero\n",
+        exitCode: 1,
+      });
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect((await run(["measure", "ab", "--weights", '{"x":0e-400}'])).stdout).toBe("2\n");
+  });
+
   it("reads number words as decimals and refuses whatever TypeBox would bend", async () => {
     const scale = defineTool({
       name: "demo_scale",
@@ -251,6 +264,15 @@ describe("CLI commands", () => {
     expect((await scaled("-5", "1e3")).stdout).toBe('{"count":-5,"factor":1000}\n');
     expect((await scaled("+007", "-.5")).stdout).toBe('{"count":7,"factor":-0.5}\n');
     expect((await scaled("2", "2.")).stdout).toBe('{"count":2,"factor":2}\n');
+    expect((await scaled("1", "-0.00E-400")).stdout).toBe('{"count":1,"factor":0}\n');
+    expect((await scaled("1", "5e-324")).stdout).toBe('{"count":1,"factor":5e-324}\n');
+    for (const factor of ["1e-400", "-.1E-323", `0.${"0".repeat(324)}1`]) {
+      expect(await scaled("1", factor)).toEqual({
+        stdout: "",
+        stderr: "Invalid arguments at --factor: nonzero number rounds to zero\n",
+        exitCode: 1,
+      });
+    }
     expect((await scaled("+09007199254740992")).stdout).toBe(
       '{"count":9007199254740992,"factor":1}\n',
     );
@@ -351,6 +373,9 @@ describe("CLI commands", () => {
     expect(
       (await picked("--level", "2", "--depth", "2", "--page", "3", "--step", "0.5")).stdout,
     ).toBe('{"level":2,"depth":2,"page":3,"step":0.5}\n');
+    expect((await picked("--step", "1e-400")).stderr).toBe(
+      "Invalid arguments at --step: nonzero number rounds to zero\n",
+    );
     expect((await picked("--floor", "2", "--code", "2")).stdout).toBe('{"floor":2,"code":2}\n');
     expect((await picked("--code", "ab")).stdout).toBe('{"code":"ab"}\n');
     expect((await picked("--label", "9007199254740993")).stdout).toBe(
@@ -415,6 +440,10 @@ describe("CLI commands", () => {
     expect((await resolved("--thread-id", "a", "--number", "[1,9007199254740993]")).stderr).toBe(
       "Invalid arguments at --number: cannot represent an integer in this JSON exactly\n",
     );
+    expect((await resolved("--thread-id", "a", "--number", "[1,1e-400]")).stderr).toBe(
+      "Invalid arguments at --number: a nonzero number in this JSON rounds to zero\n",
+    );
+    expect((await resolved("--thread-id", '["1e-400"]')).stdout).toBe('{"threadId":["1e-400"]}\n');
     expect((await resolved("--thread-id", '["9007199254740993"]')).stdout).toBe(
       '{"threadId":["9007199254740993"]}\n',
     );
