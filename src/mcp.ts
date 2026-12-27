@@ -46,6 +46,7 @@ export {
   errorResult,
   listTools,
   toolAnnotations,
+  type McpCall,
   type McpHost,
   type McpServerInfo,
 } from "./mcp-answers.ts";
@@ -143,7 +144,7 @@ export function createMcpServer(
             }
           : {}),
       };
-      return await callAsking(info, tools, called, prepared.args, context, round);
+      return await callAsking({ info, tools, name: called, args: prepared.args, context }, round);
     });
   });
 

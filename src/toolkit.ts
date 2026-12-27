@@ -118,9 +118,12 @@ export function toToolkitTools(
       : { outputSchema: wireObject(entry.outputSchema, false) }),
     ...(entry._meta === undefined ? {} : { _meta: entry._meta }),
     handler: async (args, extra) =>
-      callTool(info, tools, entry.name, args, {
-        ...callContext(extra),
-        ...formAsk(extra, options),
+      callTool({
+        info,
+        tools,
+        name: entry.name,
+        args,
+        context: { ...callContext(extra), ...formAsk(extra, options) },
       }),
   }));
 }

@@ -2,6 +2,8 @@ import oxfmt from "@agntn/ox/oxfmt";
 import oxlint from "@agntn/ox/oxlint";
 import { defineConfig } from "vite-plus";
 
+const [severity, options] = oxlint.rules["typescript/prefer-readonly-parameter-types"];
+
 /**
  * Lint, format and test run on Vite+; the build stays on obuild (`build.config.ts`), which
  * bundles TypeBox into `dist/_chunks/libs/typebox.mjs`.
@@ -13,9 +15,11 @@ export default defineConfig({
     rules: {
       ...oxlint.rules,
       "typescript/prefer-readonly-parameter-types": [
-        "error",
+        severity,
         {
+          ...options,
           allow: [
+            ...options.allow,
             /* These carry TypeBox schemas, a signal or a request; no adapter writes to them. */
             {
               from: "file",
@@ -35,19 +39,12 @@ export default defineConfig({
             { from: "file", name: ["ToolkitServerCard"] },
             {
               from: "package",
-              name: [
-                "AgentToolResult",
-                "ExtensionAPI",
-                "ExtensionContext",
-                "ToolRenderResultOptions",
-              ],
+              name: ["AgentToolResult", "ExtensionContext", "ToolRenderResultOptions"],
               package: "@oh-my-pi/pi-coding-agent",
             },
-            /* OMP 19 declares the theme in its TUI package. */
-            { from: "package", name: ["Theme"], package: "@oh-my-pi/pi-tui" },
             {
               from: "package",
-              name: ["ExtensionAPI", "ExtensionContext"],
+              name: "ExtensionContext",
               package: "@earendil-works/pi-coding-agent",
             },
             { from: "package", name: ["Context", "ToolContext"], package: "@opencode/plugin" },
@@ -57,9 +54,7 @@ export default defineConfig({
               name: ["Transport", "ServeStdioOptions"],
               package: "@modelcontextprotocol/server",
             },
-            { from: "lib", name: ["AbortSignal", "Request"] },
           ],
-          ignoreInferredTypes: true,
         },
       ],
     },

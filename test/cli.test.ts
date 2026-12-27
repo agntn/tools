@@ -1004,7 +1004,11 @@ describe("CLI commands", () => {
 });
 
 /* Runs the CLI with stderr on a terminal `columns` wide, or off one. */
-async function runOnTerminal(tty: boolean, argv: readonly string[], cli: CliOptions, columns = 80) {
+async function runOnTerminal(
+  { tty, columns = 80 }: Readonly<{ tty: boolean; columns?: number }>,
+  argv: readonly string[],
+  cli: CliOptions,
+) {
   const before = { isTTY: process.stderr.isTTY, columns: process.stderr.columns };
   Object.assign(process.stderr, { isTTY: tty, columns });
   try {
@@ -1031,7 +1035,7 @@ describe("CLI progress", () => {
   const cli: CliOptions = { ...options, tools: [...demoTools, slow] };
 
   it("rewrites one stderr line on a terminal and wipes it before the answer", async () => {
-    expect(await runOnTerminal(true, ["slow"], cli)).toEqual({
+    expect(await runOnTerminal({ tty: true }, ["slow"], cli)).toEqual({
       stdout: "done\n",
       stderr: `Hashing block 1 (1/2)\r${" ".repeat(21)}\rNearly there\r${" ".repeat(12)}\r`,
       exitCode: undefined,
@@ -1039,7 +1043,7 @@ describe("CLI progress", () => {
   });
 
   it("wipes the line before an error and cuts it to the terminal width", async () => {
-    expect(await runOnTerminal(true, ["slow", "--fail"], cli, 8)).toEqual({
+    expect(await runOnTerminal({ tty: true, columns: 8 }, ["slow", "--fail"], cli)).toEqual({
       stdout: "",
       stderr: `Hashing\r${" ".repeat(7)}\rNearly \r${" ".repeat(7)}\rdisk on fire\n`,
       exitCode: 1,
@@ -1062,7 +1066,10 @@ describe("CLI progress", () => {
       },
     });
     expect(
-      await runOnTerminal(true, ["wide"], { ...options, tools: [...demoTools, wide] }, 8),
+      await runOnTerminal({ tty: true, columns: 8 }, ["wide"], {
+        ...options,
+        tools: [...demoTools, wide],
+      }),
     ).toEqual({
       stdout: "done\n",
       stderr: `日本語\r${" ".repeat(6)}\r👍🏽 ok\r${" ".repeat(7)}\r1\uFE0F\u20E32\uFE0F\u20E33\uFE0F\u20E3\r${" ".repeat(6)}\r`,
@@ -1103,7 +1110,7 @@ describe("CLI progress", () => {
   });
 
   it("keeps a pipe to the answer alone", async () => {
-    expect(await runOnTerminal(false, ["slow"], cli)).toEqual({
+    expect(await runOnTerminal({ tty: false }, ["slow"], cli)).toEqual({
       stdout: "done\n",
       stderr: "",
       exitCode: undefined,

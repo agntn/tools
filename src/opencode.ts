@@ -56,7 +56,7 @@ function opencodeTool(ctx: Plugin.Context, tool: ToolDefinition): Info {
     description: tool.description,
     input: wireSchema(tool),
     async execute(input, context): Promise<Result> {
-      if (tool.effect !== "read") await approve(ctx, tool, input, context);
+      if (tool.effect !== "read") await approve(ctx, tool, { input, context });
       const result = await invokeTool(tool, input, callContext(context)).catch(throwWithCauses);
       if (result.isError) throw new Error(resultText(result));
       return opencodeResult(result);
@@ -69,8 +69,7 @@ function opencodeTool(ctx: Plugin.Context, tool: ToolDefinition): Info {
  *
  * @param ctx - Plugin context.
  * @param tool - Tool being called.
- * @param input - Arguments as OpenCode passes them.
- * @param context - OpenCode's context of the call.
+ * @param call - Arguments and context from OpenCode.
  * @returns {Promise<void>} Once the rules or the user allow it.
  * @throws {ToolInputError} When the arguments fail the schema.
  * @throws {unknown} Whatever OpenCode rejects with on a deny or a "no", passed on untouched.
@@ -78,9 +77,9 @@ function opencodeTool(ctx: Plugin.Context, tool: ToolDefinition): Info {
 async function approve(
   ctx: Plugin.Context,
   tool: ToolDefinition,
-  input: unknown,
-  context: ToolContext,
+  call: Readonly<{ input: unknown; context: ToolContext }>,
 ): Promise<void> {
+  const { input, context } = call;
   const checked = validateInput(tool, input);
   if (!checked.ok) throw new ToolInputError(checked.lines, checked.issues, tool.name);
   if (tool.readOnlyWhen?.(checked.value) === true) return;

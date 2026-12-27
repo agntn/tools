@@ -65,7 +65,7 @@ export function toH3Tools(
         ...mcpHost({ request: event.req, meta: mcp?.meta }),
         ...(progress === undefined ? {} : { progress: numbered(progress) }),
       };
-      return await callAsking(info, tools, entry.name, args, context, round);
+      return await callAsking({ info, tools, name: entry.name, args, context }, round);
     },
   }));
 }

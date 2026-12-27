@@ -43,7 +43,7 @@ export const list: readonly ToolDefinition[] = tools;
 export const surfaces = [
   createMcpServer(info, tools),
   listTools(tools),
-  callTool(info, tools, pick.name),
+  callTool({ info, tools, name: pick.name }),
   invokeTool(pick, { word: "hi" }),
   toH3Tools(info, tools),
   createHttpHandler({ ...info, version: "0.0.0" }, tools),

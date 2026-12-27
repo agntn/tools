@@ -674,7 +674,7 @@ function parseWords(
   const flags = new Set<string>();
   for (const token of tokens) {
     if (token.kind !== "option") continue;
-    const read = readOption(options, token, args[token.index] ?? "", Object.keys(values));
+    const read = readOption(options, token, { word: args[token.index] ?? "", values });
     if ("error" in read) misread.push(read.error);
     else if ("flag" in read) flags.add(read.flag);
     else values[read.key] = withRepeat(values[read.key], read.value);
@@ -1042,16 +1042,15 @@ function unknownOption(options: Readonly<Record<string, Field | "json">>, word: 
 /**
  * @param options - Option fields by flag, and `--json` when the command takes it.
  * @param token - The token `util.parseArgs` made.
- * @param word - The command line word it came from.
- * @param seen - Properties set by earlier words.
+ * @param state - The current word and values set so far.
  * @returns {OptionRead} The value it sets, `--json`, or the failure.
  */
 function readOption(
   options: Readonly<Record<string, Field | "json">>,
   token: OptionToken,
-  word: string,
-  seen: readonly string[],
+  state: Readonly<{ word: string; values: Readonly<Record<string, RawValue>> }>,
 ): OptionRead {
+  const { word, values } = state;
   const field = optionField(options, token, word);
   if (field === undefined) return { error: unknownOption(options, word) };
   if (field === "json" || field === "help") {
@@ -1060,7 +1059,7 @@ function readOption(
       : { flag: field };
   }
   const flag = typedFlag(field, token);
-  const again = seen.includes(field.key) && field.listItems === undefined;
+  const again = Object.hasOwn(values, field.key) && field.listItems === undefined;
   const problem = optionProblem(field, token, again);
   if (problem !== undefined) return { error: `Invalid arguments: --${flag} ${problem}` };
   const value = field.kind === "boolean" ? token.rawName !== `--no-${flag}` : token.value;
@@ -1414,18 +1413,17 @@ function checkInput(tool: ToolDefinition, fields: readonly Field[], input: unkno
 /**
  * Runs the tool. Its executor's own refusal gets CLI words, one relayed from another tool doesn't.
  *
- * @param tool - The command's tool.
- * @param fields - Its fields.
+ * @param command - The tool and its CLI fields.
  * @param input - The checked input.
  * @param context - Progress and host for the call.
  * @returns {Promise<ToolResult>} The executor's result.
  */
 async function invokeInCliWords(
-  tool: ToolDefinition,
-  fields: readonly Field[],
+  command: Readonly<{ tool: ToolDefinition; fields: readonly Field[] }>,
   input: unknown,
   context: ToolCallContext,
 ): Promise<ToolResult> {
+  const { tool, fields } = command;
   try {
     return await invokeTool(tool, input, context);
   } catch (error) {
@@ -1581,7 +1579,7 @@ function toolCommand(tool: ToolDefinition): Command {
       try {
         const input = toolInput(fields, words.values);
         checkInput(tool, fields, input);
-        result = await invokeInCliWords(tool, fields, input, { ...line.context, host });
+        result = await invokeInCliWords({ tool, fields }, input, { ...line.context, host });
       } finally {
         line.wipe();
       }
