@@ -229,6 +229,32 @@ describe("CLI commands", () => {
     );
   });
 
+  it("rejects JSON overflow even when the tool accepts any array item", async () => {
+    const collect = defineTool({
+      name: "demo_collect",
+      title: "Collect",
+      description: "Collect JSON values.",
+      effect: "read",
+      input: Type.Object({ data: Type.Array(Type.Unknown()) }, { additionalProperties: false }),
+      execute: ({ data }) => ({
+        content: [{ type: "text", text: JSON.stringify(data) }],
+        details: null,
+      }),
+    });
+    const execute = vi.spyOn(collect, "execute");
+    const cli = { ...options, tools: [collect], default: undefined, fallback: undefined };
+    const read = async (data: string) => run(["collect", "--data", data], cli);
+    for (const data of ["[1e400]", '[{"value":-1E+309}]', "[1.8e308]"]) {
+      expect(await read(data)).toEqual({
+        stdout: "",
+        stderr: "Invalid arguments at --data: a number in this JSON exceeds the finite range\n",
+        exitCode: 1,
+      });
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect((await read('[1e308,"1e400",null]')).stdout).toBe('[1e+308,"1e400",null]\n');
+  });
+
   it("refuses a JSON fraction that rounds to zero before integer validation", async () => {
     const execute = vi.spyOn(measure, "execute");
     for (const weight of ["1e-400", "-2E-324", `0.${"0".repeat(324)}1`]) {
