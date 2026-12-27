@@ -345,6 +345,20 @@ describe("HTTP adapter", () => {
     });
   });
 
+  it("keeps the HTTP 500 when the thrown value has no string conversion", async () => {
+    const broken = defineTool({
+      ...crash,
+      execute() {
+        throw { toString: null };
+      },
+    });
+    const response = await createHttpHandler(info, [broken]).fetch(post("/demo_crash", ""));
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      lines: ["demo_crash failed: Could not convert the thrown value to text"],
+    });
+  });
+
   it("answers 500 when the details aren't JSON, instead of throwing at the host", async () => {
     const { status, body } = await sent(post("/demo_huge", ""));
     expect(status).toBe(500);

@@ -948,6 +948,27 @@ describe("CLI commands", () => {
     await expect(run(["echo", "boom"])).rejects.toThrow("exploded");
   });
 
+  it("keeps an unprintable expected throw on stderr", async () => {
+    const thrown = { toString: null };
+    const broken = defineTool({
+      ...echo,
+      execute() {
+        throw thrown;
+      },
+    });
+    expect(
+      await run(["echo", "word"], {
+        ...options,
+        commands: [broken],
+        expected: (error) => error === thrown,
+      }),
+    ).toEqual({
+      stdout: "",
+      stderr: "Could not convert the thrown value to text\n",
+      exitCode: 1,
+    });
+  });
+
   it("prints the scrubbed causes under an expected error, with --json too", async () => {
     const fallback = defineTool({
       name: "demo_fallback",

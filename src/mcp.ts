@@ -10,6 +10,7 @@ import {
 } from "@modelcontextprotocol/server";
 
 import { byName, refuseStray } from "./by-name.ts";
+import { thrownMessage } from "./causes.ts";
 import { indexTools, type ToolDefinition } from "./index.ts";
 import {
   ANSWER_TIMEOUT,
@@ -115,7 +116,7 @@ export function createMcpServer(
         ctx.mcpReq
           .notify({ method: "notifications/progress", params: { progressToken, ...params } })
           .catch((error: unknown) => {
-            server.onerror?.(error instanceof Error ? error : new Error(String(error)));
+            server.onerror?.(error instanceof Error ? error : new Error(thrownMessage(error)));
           });
       };
       const envelope = ctx.mcpReq.envelope as Readonly<Record<string, unknown>> | undefined;
@@ -203,7 +204,7 @@ async function reasonOf(refuse: McpServerOptions["refuse"]): Promise<string | un
   try {
     return await refuse?.();
   } catch (error) {
-    return `refuse failed: ${error instanceof Error ? error.message : String(error)}`;
+    return `refuse failed: ${thrownMessage(error)}`;
   }
 }
 

@@ -13,7 +13,7 @@ import type {
   ToolAnnotations,
 } from "@modelcontextprotocol/server";
 
-import { causeLines } from "./causes.ts";
+import { causeLines, thrownMessage } from "./causes.ts";
 import {
   indexTools,
   invokeTool,
@@ -167,10 +167,7 @@ export async function callTool(request: McpCall): Promise<CallToolResult> {
  */
 export function thrownResult(tool: ToolDefinition, error: unknown): CallToolResult {
   if (error instanceof ToolInputError) return errorResult(...error.lines);
-  return errorResult(
-    `${tool.name} failed: ${error instanceof Error ? error.message : String(error)}`,
-    ...causeLines(error),
-  );
+  return errorResult(`${tool.name} failed: ${thrownMessage(error)}`, ...causeLines(error));
 }
 
 /**

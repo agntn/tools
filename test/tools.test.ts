@@ -659,6 +659,8 @@ describe("cause lines for a host that reads only the message", () => {
     const quoted = new Error("no response: ETIMEDOUT", { cause: new Error("ETIMEDOUT") });
     expect(await rejection(() => throwWithCauses(quoted))).toBe(quoted);
     expect(await rejection(() => throwWithCauses("just a string"))).toBe("just a string");
+    const thrown = { toString: "not callable" };
+    expect(await rejection(() => throwWithCauses(thrown))).toBe(thrown);
 
     const input = Object.assign(new ToolInputError(["Invalid arguments: missing key"]), {
       cause: new Error("schema detail"),
@@ -1274,6 +1276,18 @@ describe("MCP adapter", () => {
       firstText(
         await callTool({ info: { name: "demo" }, tools: [thrower(error)], name: "demo_fallback" }),
       );
+
+    it("reports a throw even when converting it to text fails", async () => {
+      const expected = "demo_fallback failed: Could not convert the thrown value to text";
+      expect(await answer(Object.create(null))).toBe(expected);
+      expect(await answer({ toString: "not callable" })).toBe(expected);
+    });
+
+    it("converts a thrown value only once", async () => {
+      const toString = vi.fn(() => "offline");
+      expect(await answer({ toString })).toBe("demo_fallback failed: offline");
+      expect(toString).toHaveBeenCalledTimes(1);
+    });
 
     it("reads each cause on its own line, outermost first", async () => {
       const first = new Error("HTTP 502 from haskoin");
@@ -4726,6 +4740,17 @@ describe("a guard that turns calls away", () => {
       isError: true,
       content: [{ type: "text", text: RESTART }],
     });
+  });
+
+  it("refuses a write when the guard throws an unprintable value", async () => {
+    stored = 0;
+    const client = await guardedClient([store], () => {
+      throw { toString: null };
+    });
+    expect(firstText(await client.callTool({ name: "demo_store", arguments: { word: "a" } }))).toBe(
+      "refuse failed: Could not convert the thrown value to text",
+    );
+    expect(stored).toBe(0);
   });
 
   it("counts a guard that throws as a refusal, before and after the call", async () => {

@@ -13,15 +13,29 @@ const CAUSE_DEPTH = 5;
 const CAUSE_LENGTH = 300;
 
 /**
+ * @param error - What the tool threw.
+ * @returns {string} A message even when the thrown value refuses to stringify.
+ */
+export function thrownMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  try {
+    return String(error);
+  } catch {
+    return "Could not convert the thrown value to text";
+  }
+}
+
+/**
  * One `caused by:` line per level under a thrown error, so a fallback's first failure survives.
  *
  * @param error - What the tool threw.
  * @returns {string[]} Up to {@link CAUSE_DEPTH} lines, credentials in URLs redacted.
  */
 export function causeLines(error: unknown): string[] {
+  if (!(error instanceof Error)) return [];
   const lines: string[] = [];
   const seen = new Set<unknown>([error]);
-  let above = error instanceof Error ? error.message : String(error);
+  let above = error.message;
   let level = nextCause(error);
   for (let depth = 0; depth < CAUSE_DEPTH && level !== undefined && !seen.has(level); depth += 1) {
     seen.add(level);
