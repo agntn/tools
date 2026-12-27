@@ -1531,8 +1531,8 @@ function fail(lines: readonly string[]): void {
 async function handleError(options: CliOptions, error: unknown): Promise<void> {
   if (error instanceof ToolInputError) fail(error.lines);
   else if (options.expected?.(error) === true) {
-    const { causeLines } = await import("./causes.ts");
-    fail([error instanceof Error ? error.message : String(error), ...causeLines(error)]);
+    const { causeLines, thrownMessage } = await import("./causes.ts");
+    fail([thrownMessage(error), ...causeLines(error)]);
   } else throw error;
 }
 

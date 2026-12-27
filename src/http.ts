@@ -2,7 +2,7 @@
  * Plain HTTP adapter: serves {@link ToolDefinition}s as JSON over Fetch.
  */
 
-import { causeLines } from "./causes.ts";
+import { causeLines, thrownMessage } from "./causes.ts";
 import {
   indexTools,
   invokeTool,
@@ -309,8 +309,7 @@ async function settle(
  */
 function failure(tool: ToolDefinition, error: unknown): Settled {
   if (error instanceof ToolInputError) return refused(400, ...error.lines);
-  const message = error instanceof Error ? error.message : String(error);
-  return refused(500, `${tool.name} failed: ${message}`, ...causeLines(error));
+  return refused(500, `${tool.name} failed: ${thrownMessage(error)}`, ...causeLines(error));
 }
 
 /**
@@ -415,8 +414,7 @@ async function readInput(request: Request, limit: number): Promise<ReadInput> {
     if (body === undefined) return { ok: false, status: 413, line: `Body is over ${limit} bytes` };
     return { ok: true, value: body.trim() === "" ? {} : JSON.parse(body) };
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, status: 400, line: `Body is not JSON: ${message}` };
+    return { ok: false, status: 400, line: `Body is not JSON: ${thrownMessage(error)}` };
   }
 }
 
