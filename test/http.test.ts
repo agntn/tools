@@ -268,10 +268,34 @@ describe("HTTP adapter", () => {
     expect(await sent(post("/demo_echo", ""))).toEqual({ status: 400, body: { lines } });
   });
 
-  it("turns away a body that isn't JSON", async () => {
-    const { status, body } = await sent(post("/demo_echo", "{word"));
-    expect(status).toBe(400);
-    expect((body as { lines: string[] }).lines[0]).toMatch(/^Body is not JSON: /);
+  it("rejects malformed JSON without quoting the input, even for an event stream", async () => {
+    for (const request of [
+      post("/demo_echo", "{word"),
+      post("/demo_echo", "private_value"),
+      streamPost("/demo_echo", '{"word":private_value}'),
+    ]) {
+      expect(await sent(request)).toEqual({
+        status: 400,
+        body: { lines: ["Body is not valid JSON"] },
+      });
+    }
+  });
+
+  it("keeps a failed body stream's message out of the response", async () => {
+    const init = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new Error("private_value"));
+        },
+      }),
+      duplex: "half",
+    };
+    expect(await sent(new Request("http://localhost/demo_echo", init))).toEqual({
+      status: 400,
+      body: { lines: ["Could not read the request body as UTF-8"] },
+    });
   });
 
   it("rejects invalid UTF-8 before a write but keeps a literal replacement character", async () => {
@@ -288,6 +312,7 @@ describe("HTTP adapter", () => {
       }),
     );
     expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({ lines: ["Could not read the request body as UTF-8"] });
     expect(written).toEqual([]);
 
     const valid = await writes.fetch(post("/demo_save", '{"word":"\uFFFD"}'));
