@@ -141,7 +141,7 @@ export function registerOmpTools(
       loadMode: options.loadMode,
       strict: false,
       ...KEEP_UNKNOWN_KEYS,
-      async execute(_toolCallId, params, signal, onUpdate, ctx): Promise<AgentToolResult<unknown>> {
+      async execute(...[, params, signal, onUpdate, ctx]): Promise<AgentToolResult<unknown>> {
         const context = hostContext(signal, onUpdate, ctx);
         // Returned as is: OMP reads `isError` from the object (`explicitError`).
         return await invokeTool(tool, withoutIntent(tool, params), context).catch(throwWithCauses);
@@ -153,11 +153,11 @@ export function registerOmpTools(
         if (summary) line.push(": ", { text: summary, style: "muted" });
         return rows(theme, [line]);
       },
-      renderResult(result, renderOptions, theme, args): Component {
-        if (renderers?.renderResult)
-          return renderers.renderResult(result, renderOptions, theme, args);
+      renderResult(...args): Component {
+        if (renderers?.renderResult) return renderers.renderResult(...args);
+        const [result, renderOptions, theme] = args;
         if (renderOptions.isPartial)
-          return rows(theme, [progressLine(tool, result, renderOptions, theme)]);
+          return rows(theme, [progressLine(tool, result, callIcon(renderOptions, theme))]);
         const facts = result.isError ? [] : (renderers?.describeResult?.(result) ?? []);
         const status = [...statusLine(tool, result, theme), ...dimFacts(facts, theme)];
         return rows(theme, [status, ...answerLines(result, renderOptions.expanded)]);
@@ -285,20 +285,18 @@ function accent(text: unknown): Run {
  *
  * @param tool - Tool being called.
  * @param result - Partial result from `onUpdate`.
- * @param options - Render options from the host.
- * @param theme - Host theme.
+ * @param icon - Current spinner frame.
  * @returns {Run[]} The line.
  */
 function progressLine(
   tool: ToolDefinition,
   result: Readonly<{ content: readonly Readonly<{ type: string; text?: string }>[] }>,
-  options: ToolRenderResultOptions,
-  theme: Theme,
+  icon: readonly Run[],
 ): Run[] {
   const message = sanitizeLine(
     result.content.findLast((block) => block.type === "text")?.text ?? "",
   );
-  const line: Run[] = [...callIcon(options, theme), " ", accent(tool.title)];
+  const line: Run[] = [...icon, " ", accent(tool.title)];
   if (message) line.push(" ", { text: message, style: "dim" });
   return line;
 }

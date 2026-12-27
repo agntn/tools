@@ -251,7 +251,7 @@ describe("HTTP adapter", () => {
   });
 
   it("refuses bad input with the lines MCP gives, before execute runs", async () => {
-    const mcp = await callTool(info, tools, "demo_echo", { wrod: "hi" });
+    const mcp = await callTool({ info, tools, name: "demo_echo", args: { wrod: "hi" } });
     const lines = mcp.content.flatMap((block) =>
       block.type === "text" ? block.text.split("\n") : [],
     );

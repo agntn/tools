@@ -131,23 +131,23 @@ export function copyIcons(icons: readonly Icon[]): NonNullable<Tool["icons"]> {
   );
 }
 
+/** One `tools/call` request and the server that answers it. */
+export interface McpCall {
+  readonly info: Pick<McpServerInfo, "name">;
+  readonly tools: readonly ToolDefinition[];
+  readonly name: string;
+  readonly args?: unknown;
+  readonly context?: ToolCallContext;
+}
+
 /**
- * Answers one call as `tools/call` does and never throws, so every transport gives the same text.
+ * Answers `tools/call` without throwing on bad input or executor errors.
  *
- * @param info - Server info; `name` is the word in the message for an unknown tool.
- * @param tools - Tools to look the name up in.
- * @param name - Tool name as the client sent it.
- * @param args - Arguments as the client sent them; missing ones count as `{}`.
- * @param context - Context for this call, such as the request's abort signal.
+ * @param request - Server, tool name and optional arguments and context.
  * @returns {Promise<CallToolResult>} The tool's text, or the sanitized error.
  */
-export async function callTool(
-  info: Pick<McpServerInfo, "name">,
-  tools: readonly ToolDefinition[],
-  name: string,
-  args: unknown = {},
-  context: ToolCallContext = {},
-): Promise<CallToolResult> {
+export async function callTool(request: McpCall): Promise<CallToolResult> {
+  const { info, tools, name, args = {}, context = {} } = request;
   const tool = tools.find((candidate) => candidate.name === name);
   if (!tool) return errorResult(`Unknown ${info.name} tool: ${JSON.stringify(name)}`);
 
@@ -303,30 +303,25 @@ async function fingerprint(question: HostQuestion): Promise<string> {
  * work it started next to the question winds down instead of running on.
  * Progress goes quiet at the same moment.
  *
- * @param info - Server info; `name` is the word in the message for an unknown tool.
- * @param tools - Tools to look the name up in.
- * @param name - Tool name as the client sent it.
- * @param args - Arguments as the client sent them.
- * @param context - Context for this call, without `ask`.
+ * @param request - The call before the round supplies `ask`.
  * @param round - The round of questions, when the client can answer one.
  * @returns {Promise<CallToolResult | InputRequiredResult>} The answer, or the question to send.
  */
 export async function callAsking(
-  info: Pick<McpServerInfo, "name">,
-  tools: readonly ToolDefinition[],
-  name: string,
-  args: unknown,
-  context: ToolCallContext,
+  request: McpCall,
   round: QuestionRound | undefined,
 ): Promise<CallToolResult | InputRequiredResult> {
-  if (!round) return await callTool(info, tools, name, args, context);
+  if (!round) return await callTool(request);
   const halt = new AbortController();
-  const { progress, signal } = context;
-  const call = callTool(info, tools, name, args, {
-    ...context,
-    signal: signal ? AbortSignal.any([signal, halt.signal]) : halt.signal,
-    ...(progress ? { progress: quietOnQuestion(progress, round) } : {}),
-    ask: round.ask,
+  const { progress, signal } = request.context ?? {};
+  const call = callTool({
+    ...request,
+    context: {
+      ...request.context,
+      signal: signal ? AbortSignal.any([signal, halt.signal]) : halt.signal,
+      ...(progress ? { progress: quietOnQuestion(progress, round) } : {}),
+      ask: round.ask,
+    },
   });
   const result = await Promise.race([call, round.stopped()]);
   const pending = round.pending();

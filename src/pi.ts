@@ -151,8 +151,8 @@ export function registerPiTools(
       annotations: toolHints(tool),
       ...(tool.output === undefined ? {} : { outputSchema: tool.output }),
       ...reach(exposures.get(tool.name), options.namespace),
-      async execute(_toolCallId, params, signal, onUpdate, ctx): Promise<AgentToolResult<unknown>> {
-        if (ask) await approve(tool, ask, params, signal, ctx);
+      async execute(...[, params, signal, onUpdate, ctx]): Promise<AgentToolResult<unknown>> {
+        if (ask) await approve(tool, ask, { params, signal, ctx });
         const context = hostContext(signal, onUpdate, ctx);
         const result = structured(
           tool,
@@ -350,9 +350,7 @@ function checkExposure(value: unknown, where: string): PiToolExposure {
  *
  * @param tool - Tool being called.
  * @param ask - Its question builder.
- * @param params - Arguments as Pi passes them.
- * @param signal - The call's abort signal, which also dismisses the dialog.
- * @param ctx - Pi context of the call.
+ * @param call - Arguments and dialog context from Pi.
  * @returns {Promise<void>} Once the call may run.
  * @throws {ToolInputError} When the arguments fail the schema, before anyone is asked.
  * @throws {Error} Without a UI, on a "no", or with the reason of an abort.
@@ -360,10 +358,9 @@ function checkExposure(value: unknown, where: string): PiToolExposure {
 async function approve(
   tool: ToolDefinition,
   ask: PiConfirm,
-  params: unknown,
-  signal: AbortSignal | undefined,
-  ctx: ExtensionContext,
+  call: Readonly<{ params: unknown; signal: AbortSignal | undefined; ctx: ExtensionContext }>,
 ): Promise<void> {
+  const { params, signal, ctx } = call;
   const checked = validateInput(tool, params);
   if (!checked.ok) throw new ToolInputError(checked.lines, checked.issues, tool.name);
   if (tool.effect !== "read" && tool.readOnlyWhen?.(checked.value) === true) return;
