@@ -1222,17 +1222,41 @@ function wordBranch(schema: SchemaNode): SchemaNode | undefined {
  * @returns {{ value: unknown } | { error: string }} The value, or why there is none.
  */
 function jsonValue(schema: SchemaNode, word: string): { value: unknown } | { error: string } {
-  let parsed: { value: unknown } | undefined;
-  try {
-    parsed = { value: JSON.parse(word) as unknown };
-  } catch {
-    parsed = undefined;
-  }
+  const parsed = parseJsonWord(word);
+  if (parsed !== undefined && "error" in parsed) return parsed;
   if (wordBranch(schema) === undefined) return listValue(schema, word, parsed);
   if (parsed !== undefined && (quotedJson(parsed.value) || Value.Check(schema, parsed.value))) {
     return parsed;
   }
   return { value: wordValue(schema, word) };
+}
+
+/**
+ * A reviver gets the original digits. By the time the tool sees the array, two IDs
+ * can already be the same number.
+ *
+ * @param word - One CLI argument.
+ * @returns {object | undefined} The parsed value, a precision error, or nothing for a bare word.
+ */
+function parseJsonWord(word: string): { value: unknown } | { error: string } | undefined {
+  let rounded = false;
+  const revive = (
+    _key: string,
+    value: unknown,
+    context?: { readonly source?: string },
+  ): unknown => {
+    if (context?.source !== undefined) rounded ||= roundedInteger(context.source, value);
+    return value;
+  };
+  try {
+    const check = /^\s*[[{]/u.test(word) && /\d{16}/u.test(word);
+    const value: unknown = JSON.parse(word, check ? revive : undefined);
+    return rounded ? { error: "cannot represent an integer in this JSON exactly" } : { value };
+  } catch (error) {
+    if (error instanceof RangeError) return { error: "JSON is nested too deeply" };
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
 }
 
 /**
@@ -1313,10 +1337,9 @@ function readWord(field: Field, word: string): { value: unknown } | { error: str
 function roundedInteger(word: string, value: unknown): boolean {
   return (
     typeof value === "number" &&
-    Number.isInteger(value) &&
     !Number.isSafeInteger(value) &&
     DECIMAL_INTEGER.test(word.trim()) &&
-    BigInt(word) !== BigInt(value)
+    (!Number.isFinite(value) || BigInt(word) !== BigInt(value))
   );
 }
 
