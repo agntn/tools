@@ -409,12 +409,18 @@ type ReadInput = { ok: true; value: unknown } | { ok: false; status: 400 | 413; 
  * @returns {Promise<ReadInput>} The input, or why not.
  */
 async function readInput(request: Request, limit: number): Promise<ReadInput> {
+  let body: string | undefined;
   try {
-    const body = await readBody(request, limit);
-    if (body === undefined) return { ok: false, status: 413, line: `Body is over ${limit} bytes` };
+    body = await readBody(request, limit);
+  } catch {
+    return { ok: false, status: 400, line: "Could not read the request body as UTF-8" };
+  }
+  if (body === undefined) return { ok: false, status: 413, line: `Body is over ${limit} bytes` };
+  try {
     return { ok: true, value: body.trim() === "" ? {} : JSON.parse(body) };
-  } catch (error) {
-    return { ok: false, status: 400, line: `Body is not JSON: ${thrownMessage(error)}` };
+  } catch {
+    // JSON.parse can quote the request, secrets and all.
+    return { ok: false, status: 400, line: "Body is not valid JSON" };
   }
 }
 
