@@ -1239,19 +1239,24 @@ function jsonValue(schema: SchemaNode, word: string): { value: unknown } | { err
  * @returns {object | undefined} The parsed value, a precision error, or nothing for a bare word.
  */
 function parseJsonWord(word: string): { value: unknown } | { error: string } | undefined {
-  let rounded = false;
+  let problem: string | undefined;
   const revive = (
     _key: string,
     value: unknown,
     context?: { readonly source?: string },
   ): unknown => {
-    if (context?.source !== undefined) rounded ||= roundedInteger(context.source, value);
+    if (context?.source !== undefined && problem === undefined) {
+      const loss = precisionLoss(context.source, value);
+      if (loss === "underflow") problem = "a nonzero number in this JSON rounds to zero";
+      else if (loss === "integer") problem = "cannot represent an integer in this JSON exactly";
+    }
     return value;
   };
   try {
-    const check = /^\s*[[{]/u.test(word) && /\d{16}/u.test(word);
+    // A short fraction needs a three-digit negative exponent to reach zero.
+    const check = /^\s*[[{]/u.test(word) && /\d{16}|[eE]-\d{3}/u.test(word);
     const value: unknown = JSON.parse(word, check ? revive : undefined);
-    return rounded ? { error: "cannot represent an integer in this JSON exactly" } : { value };
+    return problem === undefined ? { value } : { error: problem };
   } catch (error) {
     if (error instanceof RangeError) return { error: "JSON is nested too deeply" };
     if (error instanceof SyntaxError) return undefined;
@@ -1307,11 +1312,16 @@ function fieldValue(field: Field, raw: string | boolean): { value: unknown } | {
   }
   if (typeof raw !== "string") return { value: raw };
   const read = readWord(field, raw);
-  if ("value" in read && roundedInteger(raw, read.value)) {
-    if (Value.Check(field.schema, raw)) return { value: raw };
-    return { error: "cannot represent this integer exactly" };
-  }
-  return read;
+  if ("error" in read) return read;
+  const loss = precisionLoss(raw, read.value);
+  if (loss === undefined) return read;
+  if (Value.Check(field.schema, raw)) return { value: raw };
+  return {
+    error:
+      loss === "underflow"
+        ? "nonzero number rounds to zero"
+        : "cannot represent this integer exactly",
+  };
 }
 
 /**
@@ -1332,15 +1342,13 @@ function readWord(field: Field, word: string): { value: unknown } | { error: str
  *
  * @param word - One argument, possibly read through JSON.
  * @param value - What the tool would receive.
- * @returns {boolean} Whether a decimal integer changed on the way in.
+ * @returns {string | undefined} What changed: a nonzero number became zero or an integer rounded.
  */
-function roundedInteger(word: string, value: unknown): boolean {
-  return (
-    typeof value === "number" &&
-    !Number.isSafeInteger(value) &&
-    DECIMAL_INTEGER.test(word.trim()) &&
-    (!Number.isFinite(value) || BigInt(word) !== BigInt(value))
-  );
+function precisionLoss(word: string, value: unknown): "underflow" | "integer" | undefined {
+  if (typeof value !== "number") return undefined;
+  if (value === 0) return /^[^eE]*[1-9]/u.test(word) ? "underflow" : undefined;
+  if (Number.isSafeInteger(value) || !DECIMAL_INTEGER.test(word.trim())) return undefined;
+  return !Number.isFinite(value) || BigInt(word) !== BigInt(value) ? "integer" : undefined;
 }
 
 /**
