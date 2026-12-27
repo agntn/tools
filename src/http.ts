@@ -429,16 +429,20 @@ async function readBody(request: Request, limit: number): Promise<string | undef
   if (Number(request.headers.get("content-length")) > limit) return undefined;
   const reader = request.body?.getReader();
   if (reader === undefined) return "";
-  const decoder = new TextDecoder();
+  // A write must not save U+FFFD in place of a bad byte.
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   let text = "";
   let size = 0;
-  for (let read = await reader.read(); !read.done; read = await reader.read()) {
-    size += read.value.byteLength;
-    if (size > limit) {
-      void reader.cancel().catch(() => undefined);
-      return undefined;
+  let read = await reader.read();
+  try {
+    while (!read.done) {
+      size += read.value.byteLength;
+      if (size > limit) return undefined;
+      text += decoder.decode(read.value, { stream: true });
+      read = await reader.read();
     }
-    text += decoder.decode(read.value, { stream: true });
+  } finally {
+    if (!read.done) void reader.cancel().catch(() => undefined);
   }
   return text + decoder.decode();
 }
