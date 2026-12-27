@@ -274,6 +274,27 @@ describe("HTTP adapter", () => {
     expect((body as { lines: string[] }).lines[0]).toMatch(/^Body is not JSON: /);
   });
 
+  it("rejects invalid UTF-8 before a write but keeps a literal replacement character", async () => {
+    written = [];
+    const writes = createHttpHandler(info, tools, { effects: ["write"] });
+    const json = '{"word":"x"}';
+    const bytes = new TextEncoder().encode(json);
+    bytes[json.indexOf("x")] = 0xff;
+    const invalid = await writes.fetch(
+      new Request("http://localhost/demo_save", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: bytes,
+      }),
+    );
+    expect(invalid.status).toBe(400);
+    expect(written).toEqual([]);
+
+    const valid = await writes.fetch(post("/demo_save", '{"word":"\uFFFD"}'));
+    expect(valid.status).toBe(200);
+    expect(written).toEqual(["\uFFFD"]);
+  });
+
   it("refuses a body without a JSON content type, so a page can't skip the preflight", async () => {
     written = [];
     const handlerForWrites = createHttpHandler(info, tools, { effects: ["write"] });
@@ -452,6 +473,33 @@ describe("HTTP adapter", () => {
     ]);
   });
 
+  it("cancels the request as soon as a chunk contains invalid UTF-8", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          controller.enqueue(Uint8Array.of(0xff));
+        },
+        pull(controller) {
+          controller.close();
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const init = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+      duplex: "half",
+    };
+    const response = await handler.fetch(new Request("http://localhost/demo_echo", init));
+    expect(response.status).toBe(400);
+    expect(cancelled).toBe(true);
+  });
+
   it("counts a streamed body without a length against the cap", async () => {
     const capped = createHttpHandler(info, tools, { maxRequestBodySize: 16 });
     const streamed = (text: string): Request => {
@@ -471,8 +519,9 @@ describe("HTTP adapter", () => {
       return new Request("http://localhost/demo_echo", init);
     };
     const over = await capped.fetch(streamed('{"word":"seventeen"}'));
-    const fits = await capped.fetch(streamed('{"word":"sixty"}'));
+    const fits = await capped.fetch(streamed('{"word":"café"}'));
     expect([over.status, fits.status]).toEqual([413, 200]);
+    expect(await fits.json()).toMatchObject({ text: "café" });
   });
 
   it("refuses an oversized body even when middleware holds a clone of the request", async () => {
