@@ -2136,7 +2136,7 @@ describe("AI SDK adapter", () => {
     expect(tool.needsApproval).toBe(asks);
   });
 
-  it("holds a write until someone approves it, and a caller's toolApproval still wins", async () => {
+  it("runs a preview, holds a write and honors the caller's toolApproval", async () => {
     const usage = {
       inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
       outputTokens: { total: 1, text: 1, reasoning: undefined },
@@ -2147,13 +2147,18 @@ describe("AI SDK adapter", () => {
       title: "Note",
       description: "x",
       effect: "write",
-      input: Type.Object({ text: Type.String() }, { additionalProperties: false }),
-      execute: ({ text }) => {
+      input: Type.Object(
+        { text: Type.String(), preview: Type.Optional(Type.Boolean()) },
+        { additionalProperties: false },
+      ),
+      readOnlyWhen: ({ preview }) => preview === true,
+      execute: ({ text, preview }) => {
+        if (preview) return { content: [{ type: "text", text }], details: {} };
         writes.push(text);
         return { content: [{ type: "text", text: "saved" }], details: {} };
       },
     });
-    const run = (approve: boolean) =>
+    const run = (approve: boolean, input = '{"text":"hi"}') =>
       generateText({
         model: new MockLanguageModelV4({
           doGenerate: [
@@ -2163,7 +2168,7 @@ describe("AI SDK adapter", () => {
                   type: "tool-call",
                   toolCallId: "1",
                   toolName: "demo_note",
-                  input: '{"text":"hi"}',
+                  input,
                 },
               ],
               finishReason: { unified: "tool-calls", raw: undefined },
@@ -2183,6 +2188,10 @@ describe("AI SDK adapter", () => {
         stopWhen: isStepCount(2),
         ...(approve ? { toolApproval: { demo_note: "approved" as const } } : {}),
       });
+
+    const preview = await run(false, '{"text":"hi","preview":true}');
+    expect(preview.steps[0]?.toolResults[0]?.output).toEqual({ text: "hi" });
+    expect(writes).toEqual([]);
 
     const held = await run(false);
     expect(
@@ -2609,10 +2618,10 @@ describe("Pi adapter", () => {
   } as unknown as PiTheme;
 
   /* What reaches `pi.registerTool` on a host double. */
-  function register(options: PiToolOptions): PiToolDefinition {
+  function register(options: PiToolOptions, tool: ToolDefinition = echo): PiToolDefinition {
     const registered: PiToolDefinition[] = [];
     const pi = { registerTool: (definition: PiToolDefinition) => registered.push(definition) };
-    registerPiTools(pi as unknown as PiExtensionAPI, [echo], options);
+    registerPiTools(pi as unknown as PiExtensionAPI, [tool], options);
     const [definition] = registered;
     if (!definition) throw new Error("nothing registered");
     return definition;
@@ -2807,6 +2816,28 @@ describe("Pi adapter", () => {
       }),
     },
   };
+
+  it("skips confirm only for the read branch of a write tool", async () => {
+    const { asked, ctx } = dialog(false);
+    const tool = register(ask, {
+      ...echo,
+      effect: "write",
+      readOnlyWhen: ({ word }) => word === "preview",
+    });
+    const preview = await tool.execute(
+      "call-1",
+      { word: "preview" },
+      undefined,
+      undefined,
+      ctx as never,
+    );
+    expect(preview).toMatchObject({ details: { word: "preview" } });
+    expect(asked).toEqual([]);
+    await expect(
+      tool.execute("call-2", { word: "save" }, undefined, undefined, ctx as never),
+    ).rejects.toThrow("cancelled by the user");
+    expect(asked).toHaveLength(1);
+  });
 
   it("asks with the validated input, then runs the call on a yes", async () => {
     const { asked, ctx } = dialog(true);

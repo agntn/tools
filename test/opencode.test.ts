@@ -175,6 +175,28 @@ describe("OpenCode adapter", () => {
     expect(updates).toEqual([{ message: "echoing hi", progress: 1, total: 2 }]);
   });
 
+  it("checks permissions only for writes after validating the input", async () => {
+    const { ctx, asked, find } = host();
+    const seen: string[] = [];
+    await registerOpencodeTools(ctx, [
+      defineTool({
+        ...echo,
+        effect: "write",
+        readOnlyWhen({ word }) {
+          seen.push(word);
+          return word === "preview";
+        },
+      }),
+    ]);
+    const tool = find("demo_echo");
+    await expect(tool.execute({}, call().context)).rejects.toThrow(ToolInputError);
+    await tool.execute({ word: "preview" }, call().context);
+    expect(asked).toEqual([]);
+    await tool.execute({ word: "save" }, call().context);
+    expect(seen).toEqual(["preview", "save"]);
+    expect(asked).toMatchObject([{ metadata: { input: { word: "save" } } }]);
+  });
+
   it("asks before a write, under the tool name, for this call", async () => {
     ran = [];
     const { ctx, asked, find } = host();

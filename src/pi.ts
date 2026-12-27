@@ -366,13 +366,14 @@ async function approve(
 ): Promise<void> {
   const checked = validateInput(tool, params);
   if (!checked.ok) throw new ToolInputError(checked.lines, checked.issues, tool.name);
+  if (tool.effect !== "read" && tool.readOnlyWhen?.(checked.value) === true) return;
   const question = await ask(checked.value);
   if (question === undefined) return;
   if (!ctx.hasUI) throw new Error(`${tool.name} needs interactive approval in Pi TUI or RPC mode`);
   const approved = await ctx.ui.confirm(
     sanitizeLine(question.title),
     sanitizeText(question.message),
-    signal ? { signal } : {},
+    { signal },
   );
   signal?.throwIfAborted();
   if (!approved) {

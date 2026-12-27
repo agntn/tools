@@ -27,7 +27,7 @@ type OpencodeContent = Exclude<Result["content"], string | undefined>[number];
 /**
  * Registers every tool on the plugin's context.
  *
- * A tool that isn't a `read` meets OpenCode's permission rules under its own name, like an MCP
+ * A call that isn't a read meets OpenCode's permission rules under its tool's name, like an MCP
  * tool, so `"<name>": "ask"` in `opencode.json` asks every time. An `isError` result throws.
  *
  * @param ctx - The context `setup` gets.
@@ -83,6 +83,7 @@ async function approve(
 ): Promise<void> {
   const checked = validateInput(tool, input);
   if (!checked.ok) throw new ToolInputError(checked.lines, checked.issues, tool.name);
+  if (tool.readOnlyWhen?.(checked.value) === true) return;
   await ctx.permission.assert({
     sessionID: context.sessionID,
     agent: context.agent,
