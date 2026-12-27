@@ -213,6 +213,22 @@ describe("CLI commands", () => {
     }
   });
 
+  it("rejects rounded integers inside JSON before the tool sees them", async () => {
+    const execute = vi.spyOn(measure, "execute");
+    for (const weight of ["9007199254740993", "-9007199254740993", "9".repeat(400)]) {
+      expect(await run(["measure", "ab", "--weights", ` {"x":${weight}}`])).toEqual({
+        stdout: "",
+        stderr:
+          "Invalid arguments at --weights: cannot represent an integer in this JSON exactly\n",
+        exitCode: 1,
+      });
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect((await run(["measure", "ab", "--weights", '{"x":9007199254740992}'])).stdout).toBe(
+      "9007199254740994\n",
+    );
+  });
+
   it("reads number words as decimals and refuses whatever TypeBox would bend", async () => {
     const scale = defineTool({
       name: "demo_scale",
@@ -395,6 +411,12 @@ describe("CLI commands", () => {
     );
     expect((await resolved("--thread-id", "a", "--ref", "9007199254740993")).stdout).toBe(
       '{"threadId":"a","ref":"9007199254740993"}\n',
+    );
+    expect((await resolved("--thread-id", "a", "--number", "[1,9007199254740993]")).stderr).toBe(
+      "Invalid arguments at --number: cannot represent an integer in this JSON exactly\n",
+    );
+    expect((await resolved("--thread-id", '["9007199254740993"]')).stdout).toBe(
+      '{"threadId":["9007199254740993"]}\n',
     );
     expect((await resolved("--thread-id", "123", "--mode", "all")).stdout).toBe(
       '{"threadId":"123","mode":"all"}\n',
