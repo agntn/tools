@@ -4,6 +4,7 @@
  */
 import { toAiTool, toAiTools } from "../../dist/ai.mjs";
 import { createCli } from "../../dist/cli.mjs";
+import { createEventExtensions, defineEvent } from "../../dist/events.mjs";
 import { toH3Tools } from "../../dist/h3.mjs";
 import { createHttpHandler } from "../../dist/http.mjs";
 import { invokeTool, type ToolDefinition } from "../../dist/index.mjs";
@@ -32,6 +33,20 @@ const pick = defineTool({
 
 const tools = [pick];
 const info = { name: "copies", version: "0.0.0", description: "Two copies." };
+const extensions = createEventExtensions([
+  defineEvent({
+    name: "word.picked",
+    description: "A word got a color.",
+    history: "replayable",
+    input: Type.Object({ word: Type.String() }),
+    payload: Type.Object({ word: Type.String() }),
+    check({ word }, { cursor }) {
+      return cursor === null
+        ? { cursor: "0", events: [] }
+        : { cursor: "1", events: [{ eventId: "1", data: { word } }] };
+    },
+  }),
+]);
 
 declare const pi: Parameters<typeof registerPiTools>[0];
 declare const omp: Parameters<typeof registerOmpTools>[0];
@@ -42,6 +57,8 @@ export const list: readonly ToolDefinition[] = tools;
 
 export const surfaces = [
   createMcpServer(info, tools),
+  createMcpServer(info, tools, { extensions }),
+  createCli({ ...info, tools, mcp: { ...info, extensions } }),
   listTools(tools),
   callTool({ info, tools, name: pick.name }),
   invokeTool(pick, { word: "hi" }),

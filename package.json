@@ -28,6 +28,10 @@
       "types": "./dist/skills.d.mts",
       "import": "./dist/skills.mjs"
     },
+    "./events": {
+      "types": "./dist/events.d.mts",
+      "import": "./dist/events.mjs"
+    },
     "./h3": {
       "types": "./dist/h3.d.mts",
       "import": "./dist/h3.mjs"
