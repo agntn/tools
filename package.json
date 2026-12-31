@@ -24,6 +24,10 @@
       "types": "./dist/mcp.d.mts",
       "import": "./dist/mcp.mjs"
     },
+    "./skills": {
+      "types": "./dist/skills.d.mts",
+      "import": "./dist/skills.mjs"
+    },
     "./h3": {
       "types": "./dist/h3.d.mts",
       "import": "./dist/h3.mjs"
