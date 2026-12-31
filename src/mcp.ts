@@ -41,15 +41,26 @@ type SdkExtension = SdkOptions extends { extensions?: readonly (infer Extension)
   ? Readonly<Extension>
   : never;
 
-/** Options for {@link createMcpServer}. */
+/** Tool options for {@link createMcpServer}. */
 export interface McpServerOptions {
-  /** SDK extensions to load alongside the tools (SDK 2.5+). */
-  readonly extensions?: readonly SdkExtension[];
   /** Asked before and after each call: a reason or a throw turns it away, `undefined` doesn't. */
   readonly refuse?: () => string | undefined | PromiseLike<string | undefined>;
   /** Argument repair by tool name, run before validation. A name off the list throws. */
   readonly prepareArguments?: Readonly<Record<string, (args: unknown) => unknown>>;
 }
+
+/** Pass `extensions` to get the SDK host, even for an empty list. */
+export interface McpExtensionOptions extends McpServerOptions {
+  /** SDK extensions to load alongside the tools (SDK 2.5+). */
+  readonly extensions?: readonly SdkExtension[];
+}
+
+/** A list chosen at runtime can give the transport either server. */
+type ServerFor<Options> = Options extends { readonly extensions: readonly SdkExtension[] }
+  ? McpServer
+  : Options extends (McpServerOptions & { readonly extensions?: undefined }) | undefined
+    ? Server
+    : Server | McpServer;
 
 export {
   callTool,
@@ -62,7 +73,22 @@ export {
 } from "./mcp-answers.ts";
 
 /**
- * McpServer hosts extensions. The adapter keeps both tool handlers.
+ * Keep the whole host: HTTP needs it to check the scopes of extension resources.
+ *
+ * @param info - Server identity and instructions.
+ * @param tools - Tools to serve through the adapter.
+ * @param options - Extensions, call guard and argument repairs.
+ * @returns The SDK host with `extensions`, the underlying `Server` without them.
+ * @throws {TypeError} When the SDK can't load extensions.
+ * @throws {ToolDefinitionError} When two tools share a name or a repair names none of them.
+ */
+export function createMcpServer<Options extends McpExtensionOptions | undefined>(
+  info: McpServerInfo,
+  tools: readonly ToolDefinition[],
+  options: Options,
+): ServerFor<Options>;
+/**
+ * Creates an unconnected MCP server exposing the tools.
  *
  * `details` reach the client only from a tool with `output`, as `structuredContent`:
  * clients that see structured output prefer it over `content` and would hide
@@ -80,21 +106,25 @@ export {
  *
  * @param info - Name, version and optional title, description, icons, website and instructions.
  * @param tools - Tools to serve.
- * @param options - Extensions, call guard and argument repairs.
+ * @param options - Call guard and argument repairs.
  * @returns {Server} Unconnected MCP server.
  * @throws {ToolDefinitionError} When two tools share a name or a repair names none of them.
- * @throws {TypeError} When the SDK can't load extensions.
  */
 export function createMcpServer(
   info: McpServerInfo,
   tools: readonly ToolDefinition[],
-  options: McpServerOptions = {},
-): Server {
+  options?: McpServerOptions,
+): Server;
+export function createMcpServer(
+  info: McpServerInfo,
+  tools: readonly ToolDefinition[],
+  options: McpExtensionOptions = {},
+): Server | McpServer {
   const served = indexTools(tools);
   const { extensions, refuse, prepareArguments } = options;
   refuseStray([...served.keys()], "prepareArguments", prepareArguments);
   const { name, version, title, description, icons, websiteUrl, instructions } = info;
-  const { server } = new McpServer(
+  const host = new McpServer(
     {
       name,
       version,
@@ -105,6 +135,7 @@ export function createMcpServer(
     },
     { instructions, extensions },
   );
+  const { server } = host;
   if (extensions?.length && server.getCapabilities().extensions === undefined) {
     throw new TypeError("MCP extensions require @modelcontextprotocol/server 2.5 or later.");
   }
@@ -158,7 +189,7 @@ export function createMcpServer(
     });
   });
 
-  return server;
+  return extensions === undefined ? server : host;
 }
 
 /**

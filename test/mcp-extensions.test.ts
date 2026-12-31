@@ -1,18 +1,19 @@
 import {
   Client,
   InMemoryTransport,
+  InsufficientScopeError,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
-import { createMcpHandler } from "@modelcontextprotocol/server";
+import { createMcpHandler, McpServer, requireScopes, Server } from "@modelcontextprotocol/server";
 import { EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import { memorySkillFiles, SkillsExtension } from "@modelcontextprotocol/server/ext/skills";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { z } from "zod";
 
 import { Type } from "../src/index.ts";
-import { createMcpServer } from "../src/mcp.ts";
+import { createMcpServer, type McpExtensionOptions } from "../src/mcp.ts";
 import { serveStdio } from "../src/stdio.ts";
 import { echo, serverInfo } from "./fixtures/demo.ts";
 
@@ -46,6 +47,7 @@ describe.each(["stdio", "Streamable HTTP"])("MCP extensions over %s", (transport
           ...options,
           prepareArguments: { demo_echo: () => ({ word: "hi" }) },
         });
+      expectTypeOf(factory).returns.toEqualTypeOf<Server | McpServer>();
       const feed = new EventsClientExtension();
       const client = new Client(
         { name: "test", version: "1" },
@@ -96,6 +98,71 @@ describe.each(["stdio", "Streamable HTTP"])("MCP extensions over %s", (transport
     },
   );
 });
+
+it("returns the low-level server unless the caller asks for the extension host", () => {
+  const plain = createMcpServer(serverInfo, [echo], { refuse: () => undefined });
+  const host = createMcpServer(serverInfo, [echo], { extensions: [] });
+  const factory = (options?: McpExtensionOptions) => createMcpServer(serverInfo, [echo], options);
+
+  expectTypeOf(plain).toEqualTypeOf<Server>();
+  expect(plain).toBeInstanceOf(Server);
+  expectTypeOf(host).toEqualTypeOf<McpServer>();
+  expect(host).toBeInstanceOf(McpServer);
+  expectTypeOf(factory).returns.toEqualTypeOf<Server | McpServer>();
+  expect(factory()).toBeInstanceOf(Server);
+  expect(factory(both)).toBeInstanceOf(McpServer);
+});
+
+it.for(["2025-11-25", "2026-07-28"] as const)(
+  "checks extension resource scopes before reading over HTTP on %s",
+  async (version, { onTestFinished }) => {
+    const uri = "demo://sample";
+    let reads = 0;
+    const options = {
+      extensions: [
+        {
+          id: "example.com/sample",
+          setup({ mcp }) {
+            const scopeChallenge = requireScopes("sample:read");
+            mcp.registerResource("sample", uri, { scopeChallenge }, () => {
+              reads++;
+              return { contents: [{ uri, text: "sample" }] };
+            });
+          },
+        },
+      ],
+    } satisfies McpExtensionOptions;
+    const handler = createMcpHandler(() => createMcpServer(serverInfo, [echo], options));
+    const client = new Client(
+      { name: "test", version: "1" },
+      { versionNegotiation: { mode: version === "2025-11-25" ? "legacy" : { pin: version } } },
+    );
+    onTestFinished(() => client.close());
+    const scopes: string[] = [];
+    let status: number | undefined;
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
+        async fetch(input, init) {
+          const response = await handler.fetch(new Request(input, init), {
+            authInfo: { clientId: "test", token: "test", scopes },
+          });
+          status = response.status;
+          return response;
+        },
+      }),
+    );
+
+    expect(client.getNegotiatedProtocolVersion()).toBe(version);
+    expect((await client.listTools()).tools).toMatchObject([{ name: "demo_echo" }]);
+    await expect(client.readResource({ uri })).rejects.toBeInstanceOf(InsufficientScopeError);
+    expect(status).toBe(403);
+    expect(reads).toBe(0);
+
+    scopes.push("sample:read");
+    expect((await client.readResource({ uri })).contents).toEqual([{ uri, text: "sample" }]);
+    expect(reads).toBe(1);
+  },
+);
 
 it("rejects an extension that would lose its own tool handlers", () => {
   expect(() =>
