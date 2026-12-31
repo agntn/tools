@@ -1,3 +1,5 @@
+import { setImmediate } from "node:timers/promises";
+
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { createMcpHandler } from "@modelcontextprotocol/server";
@@ -90,7 +92,13 @@ it("shares a read across servers without sharing delivery or the resume position
   expect(upstream).toEqual(["0", "1", "0"]);
 });
 
-it("stops a pending provider read only when the last stream leaves", async () => {
+it("aborts after the last stream leaves but keeps a late rate limit", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const paired = Promise.withResolvers<void>();
   const stopped = Promise.withResolvers<void>();
   let requests = 0;
@@ -106,8 +114,7 @@ it("stops a pending provider read only when the last stream leaves", async () =>
       signals.push(signal);
       signal.addEventListener("abort", () => stopped.resolve(), { once: true });
       await stopped.promise;
-      signal.throwIfAborted();
-      return { events: [], cursor: "1" };
+      return { retryAfterMs: 60_000 };
     },
   });
   const extensions = createEventExtensions([event]);
@@ -121,6 +128,12 @@ it("stops a pending provider read only when the last stream leaves", async () =>
   await b.cancel();
   await stopped.promise;
   expect(signals.map((s) => s.aborted)).toEqual([true]);
+  await setImmediate();
+  vi.setSystemTime(Date.now() + 1000);
+  await expect(left.poll()).rejects.toMatchObject({
+    code: -32025,
+    data: { retryAfterMs: 59_000 },
+  });
 });
 
 it("keeps principals, visibility, pages and unknown scopes apart", async () => {
@@ -172,29 +185,79 @@ it("keeps principals, visibility, pages and unknown scopes apart", async () => {
   );
 });
 
-it("shares provider backoff across pages but not unrelated servers", async ({ onTestFinished }) => {
+it("shares backoff across event types but not their pages or unrelated servers", async ({
+  onTestFinished,
+}) => {
   vi.useFakeTimers({ toFake: ["Date"] });
   onTestFinished(() => {
     vi.useRealTimers();
   });
-  let reads = 0;
+  const joined = Promise.withResolvers<void>();
+  let requests = 0;
+  function share() {
+    if (++requests === 2) joined.resolve();
+    return view;
+  }
   const event = defineEvent({
     ...source,
-    share: () => view,
-    check: () => (++reads === 1 ? { retryAfterMs: 5000 } : { events: [], cursor: "2" }),
+    share,
+    async check() {
+      await joined.promise;
+      return { retryAfterMs: 5000 };
+    },
   });
-  const extensions = createEventExtensions([event]);
+  let reads = 0;
+  const reply = defineEvent({
+    ...source,
+    name: "reply.added",
+    share,
+    async check() {
+      reads++;
+      await joined.promise;
+      return { events: [], cursor: "2" };
+    },
+  });
+  const extensions = createEventExtensions([event, reply]);
   await using left = await open(extensions);
   await using right = await open(extensions);
-  await using other = await open(createEventExtensions([event]));
-  await expect(left.poll()).rejects.toMatchObject({ code: -32025, data: { retryAfterMs: 5000 } });
+  await using other = await open(createEventExtensions([reply]));
+  const name = reply.name;
+  await Promise.all([
+    expect(left.poll()).rejects.toMatchObject({ code: -32025, data: { retryAfterMs: 5000 } }),
+    expect(right.poll({ name })).resolves.toMatchObject({ cursor: "2" }),
+  ]);
   vi.setSystemTime(Date.now() + 2000);
-  await expect(right.poll({ cursor: "1" })).rejects.toMatchObject({ data: { retryAfterMs: 3000 } });
+  for (const options of [{ cursor: "1" }, { name }, { name, cursor: "1" }]) {
+    await expect(right.poll(options)).rejects.toMatchObject({ data: { retryAfterMs: 3000 } });
+  }
   expect(reads).toBe(1);
-  expect(await other.poll()).toMatchObject({ cursor: "2" });
+  expect(await other.poll({ name })).toMatchObject({ cursor: "2" });
   vi.setSystemTime(Date.now() + 3000);
-  expect(await right.poll()).toMatchObject({ cursor: "2" });
+  expect(await right.poll({ name })).toMatchObject({ cursor: "2" });
   expect(reads).toBe(3);
+});
+
+it("reports shared read capacity separately from a faulty share callback", async () => {
+  const event = defineEvent({
+    ...source,
+    share({ thread }) {
+      if (thread === "broken") throw new Error("private upstream details");
+      return { ...view, scope: thread };
+    },
+    check: () => ({ retryAfterMs: 60_000 }),
+  });
+  await using client = await open(createEventExtensions([event], { maxSubscriptions: 2048 }));
+  const poll = (thread: string) => client.poll({ arguments: { thread } });
+  await expect(poll("broken")).rejects.toMatchObject({
+    message: "Event source failed to identify a shared read",
+  });
+  for (let n = 0; n < 1024; n++) {
+    await expect(poll(String(n))).rejects.toMatchObject({ data: { retryAfterMs: 60_000 } });
+  }
+  await expect(poll("next")).rejects.toMatchObject({
+    code: -32025,
+    data: { limit: "eventReads", max: 1024 },
+  });
 });
 
 it("checks arguments before reading and reports access denial", async () => {
@@ -226,9 +289,24 @@ it.for([
     problem: "invalid wire data",
     events: [{ ...item, data: { ...item.data, toJSON: () => ({}) } }],
   },
-  { problem: "too many events", events: [item, { ...item, eventId: "2" }], maxEvents: 1 },
-  { problem: "stalled pagination", events: [], cursor: "0", hasMore: true },
-  { problem: "failed upstream read", events: undefined },
+  {
+    problem: "too many events",
+    events: [item, { ...item, eventId: "2" }],
+    maxEvents: 1,
+    error: "Too many events",
+  },
+  {
+    problem: "stalled pagination",
+    events: [],
+    cursor: "0",
+    hasMore: true,
+    error: "Event page didn't advance its cursor",
+  },
+  {
+    problem: "failed upstream read",
+    events: undefined,
+    error: "Event source failed to return a complete page",
+  },
 ])("rejects a page with $problem without losing the next good row", async (page) => {
   let failed = false;
   const event = defineEvent({
@@ -243,7 +321,7 @@ it.for([
   });
   await using client = await open(createEventExtensions([event]));
   await expect(client.poll({ maxEvents: page.maxEvents })).rejects.toThrow(
-    "Event source failed to return a complete page",
+    page.error ?? "Invalid event page",
   );
   expect(await client.poll()).toMatchObject({ events: [item], cursor: "1" });
 });

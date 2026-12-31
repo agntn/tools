@@ -1,3 +1,5 @@
+import { EventsError } from "@modelcontextprotocol/server/ext/events";
+
 /** Non-secret labels for one authorized view of a source. */
 export interface EventReadKey {
   readonly provider: string;
@@ -23,13 +25,23 @@ export interface EventBackoff {
 /** Reserve a backoff slot for each active read, even when they all finish together. */
 const MAX_TRACKED_READS = 1024;
 
-function keys(view: EventReadKey | undefined, ctx: EventCheckContext) {
+type ReadContext = EventCheckContext & { readonly name: string };
+
+function keys(view: EventReadKey | undefined, ctx: ReadContext) {
   if (!view) return undefined;
   const { provider, scope, target, filters } = view;
   const labels = [provider, scope, target, filters];
   if (!labels.every((value) => typeof value === "string" && value.trim() !== "")) return undefined;
   const quota = JSON.stringify([provider, scope, ctx.principal]);
-  const page = JSON.stringify([quota, target, filters, ctx.cursor, ctx.maxEvents, ctx.maxAgeMs]);
+  const page = JSON.stringify([
+    ctx.name,
+    quota,
+    target,
+    filters,
+    ctx.cursor,
+    ctx.maxEvents,
+    ctx.maxAgeMs,
+  ]);
   return { quota, page };
 }
 
@@ -70,14 +82,22 @@ class Flight<T> {
 export class EventReads<T extends object> {
   readonly #pending = new Map<string, Flight<T | EventBackoff>>();
   readonly #backoff = new Map<string, number>();
+  /** A cancelled read can still return a rate limit before it settles. */
+  #active = 0;
 
   async read(
-    view: EventReadKey | undefined,
-    ctx: EventCheckContext,
+    view: () => EventReadKey | undefined,
+    ctx: ReadContext,
     check: (signal: AbortSignal) => Promise<T | EventBackoff>,
   ): Promise<T | EventBackoff> {
     ctx.signal.throwIfAborted();
-    const key = keys(view, ctx);
+    let key;
+    try {
+      key = keys(view(), ctx);
+    } catch {
+      ctx.signal.throwIfAborted();
+      throw new Error("Event source failed to identify a shared read");
+    }
     if (!key) return await check(ctx.signal);
     const { quota, page } = key;
     const release = () => this.#pending.delete(page);
@@ -89,13 +109,18 @@ export class EventReads<T extends object> {
     const flight = new Flight<T | EventBackoff>();
     this.#pending.set(page, flight);
     const answer = flight.join(ctx.signal, release);
+    this.#active++;
     void flight.run(async (signal) => {
-      const result = await check(signal);
-      if (!signal.aborted && "retryAfterMs" in result) {
-        const until = Date.now() + result.retryAfterMs;
-        this.#backoff.set(quota, Math.max(until, this.#backoff.get(quota) ?? 0));
+      try {
+        const result = await check(signal);
+        if ("retryAfterMs" in result) {
+          const until = Date.now() + result.retryAfterMs;
+          this.#backoff.set(quota, Math.max(until, this.#backoff.get(quota) ?? 0));
+        }
+        return result;
+      } finally {
+        this.#active--;
       }
-      return result;
     }, release);
     return await answer;
   }
@@ -107,12 +132,17 @@ export class EventReads<T extends object> {
       if (until > now) return until - now;
       this.#backoff.delete(quota);
     }
-    const available = MAX_TRACKED_READS - this.#pending.size;
+    const available = MAX_TRACKED_READS - this.#active;
     if (this.#backoff.size >= available) {
       for (const [key, deadline] of this.#backoff) {
         if (deadline <= now) this.#backoff.delete(key);
       }
-      if (this.#backoff.size >= available) throw new Error("Event read limit reached");
+      if (this.#backoff.size >= available) {
+        throw new EventsError("resourceExhausted", "Event read limit reached", {
+          limit: "eventReads",
+          max: MAX_TRACKED_READS,
+        });
+      }
     }
     return 0;
   }

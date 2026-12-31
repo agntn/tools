@@ -49,10 +49,15 @@ export interface EventSource<Input extends TObject, Payload extends TObject> {
   ) => EventCheckResult<Static<Payload>> | Promise<EventCheckResult<Static<Payload>>>;
 }
 
+type CheckedPage = EventResult<unknown> | { readonly forbidden: true };
+
 /** Different schemas can sit in the same list without widening their callbacks. */
 export interface EventDefinition {
   readonly name: string;
-  readonly register: (extension: Readonly<Pick<EventsExtension, "registerEvent">>) => void;
+  readonly register: (
+    extension: Readonly<Pick<EventsExtension, "registerEvent">>,
+    reads: Readonly<Pick<EventReads<CheckedPage>, "read">>,
+  ) => void;
 }
 
 export type EventOptions = Readonly<
@@ -77,6 +82,9 @@ function standard<Schema extends TObject>(schema: Schema): StandardSchemaWithJSO
   };
 }
 
+/** Only errors written here are safe to send to subscribers. */
+class EventPageError extends Error {}
+
 function pageCheck<Payload extends TObject>(payload: Payload) {
   const occurrence = Type.Object(
     {
@@ -97,15 +105,16 @@ function pageCheck<Payload extends TObject>(payload: Payload) {
     { additionalProperties: false },
   );
   return (result: EventCheckResult<unknown>, ctx: EventCheckContext) => {
-    if ("forbidden" in result) return { forbidden: true } as const;
     if ("retryAfterMs" in result) return backoff(result.retryAfterMs);
-    if (result.events.length > ctx.maxEvents) throw new TypeError("Too many events");
+    ctx.signal.throwIfAborted();
+    if ("forbidden" in result) return { forbidden: true } as const;
+    if (result.events.length > ctx.maxEvents) throw new EventPageError("Too many events");
     const page: unknown = JSON.parse(JSON.stringify(result));
     if (!Value.Check(schema, page) || page.events.length > ctx.maxEvents) {
-      throw new TypeError("Invalid event page");
+      throw new EventPageError("Invalid event page");
     }
     if ((page.hasMore || page.events.length > 0) && page.cursor === ctx.cursor) {
-      throw new TypeError("Event page didn't advance its cursor");
+      throw new EventPageError("Event page didn't advance its cursor");
     }
     return page;
   };
@@ -113,7 +122,7 @@ function pageCheck<Payload extends TObject>(payload: Payload) {
 
 function backoff(retryAfterMs: number) {
   if (!Number.isSafeInteger(retryAfterMs) || retryAfterMs <= 0) {
-    throw new TypeError("Expected a positive retryAfterMs");
+    throw new EventPageError("Expected a positive retryAfterMs");
   }
   return { retryAfterMs };
 }
@@ -144,8 +153,7 @@ export function defineEvent<const Input extends TObject, const Payload extends T
   const checkedPage = pageCheck<TObject>(source.payload);
   return {
     name,
-    register(extension) {
-      const reads = new EventReads<EventResult<unknown> | { readonly forbidden: true }>();
+    register(extension, reads) {
       extension.registerEvent(name, {
         description,
         inputSchema,
@@ -165,17 +173,21 @@ export function defineEvent<const Input extends TObject, const Payload extends T
         },
       });
 
-      async function read(args: Static<Input>, ctx: EventCheckContext) {
-        try {
-          return await reads.read(share?.(args, ctx.principal), ctx, async (signal) => {
-            const result = await check(args, { ...ctx, signal });
-            signal.throwIfAborted();
-            return checkedPage(result, ctx);
-          });
-        } catch {
-          ctx.signal.throwIfAborted();
-          throw new Error("Event source failed to return a complete page");
-        }
+      function read(args: Static<Input>, ctx: EventCheckContext) {
+        return reads.read(
+          () => share?.(args, ctx.principal),
+          { ...ctx, name },
+          async (signal) => {
+            const context = { ...ctx, signal };
+            try {
+              return checkedPage(await check(args, context), context);
+            } catch (error) {
+              signal.throwIfAborted();
+              if (error instanceof EventPageError) throw error;
+              throw new Error("Event source failed to return a complete page");
+            }
+          },
+        );
       }
     },
   };
@@ -206,10 +218,11 @@ export function createEventExtensions(
   });
   if (events.length === 0) return [];
   const names = new Set<string>();
+  const reads = new EventReads<CheckedPage>();
   for (const event of events) {
     if (names.has(event.name)) throw new TypeError(`Duplicate event: ${event.name}`);
     names.add(event.name);
-    event.register(extension);
+    event.register(extension, reads);
   }
   return [extension];
 }
