@@ -31,6 +31,7 @@ import {
   type ToolResult,
 } from "./index.ts";
 import type { McpServerInfo } from "./mcp-answers.ts";
+import type { McpExtensionOptions } from "./mcp.ts";
 
 export interface CliOptions {
   /** Executable name, also the MCP server name. */
@@ -57,8 +58,8 @@ export interface CliOptions {
   readonly default?: string;
   /** Command for a first word that names no command: `hashes sha256 x` runs `hashes hash sha256 x`. */
   readonly fallback?: string;
-  /** Adds `mcp` over stdio, named by the CLI on `true` or by the server info it's handed. */
-  readonly mcp?: boolean | McpServerInfo;
+  /** Use `true` for the CLI's name or pass server info and optional extensions. */
+  readonly mcp?: boolean | (McpServerInfo & Pick<McpExtensionOptions, "extensions">);
   /**
    * Errors the package throws on purpose. They print as one line with a `caused by:`
    * line per cause and exit code 1; any other error keeps its stack trace.
@@ -1711,8 +1712,10 @@ function mcpCommand(options: CliOptions): Command {
       );
       if (modules === undefined) return;
       const [{ createMcpServer }, { serveStdio }] = modules;
-      const info = typeof options.mcp === "object" ? options.mcp : options;
-      serveStdio(() => createMcpServer(info, options.tools));
+      const info = typeof options.mcp === "object" ? options.mcp : undefined;
+      serveStdio(() =>
+        createMcpServer(info ?? options, options.tools, { extensions: info?.extensions }),
+      );
     },
   };
 }
