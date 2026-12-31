@@ -3,9 +3,10 @@
  */
 
 import {
-  Server,
+  McpServer,
   type CallToolResult,
   type InputRequiredResult,
+  type Server,
   type StandardSchemaV1,
 } from "@modelcontextprotocol/server";
 
@@ -34,8 +35,16 @@ import { hostAsk } from "./questions.ts";
 /** The line under the reason when a dropped answer may hide a write. */
 const DROPPED = "The call's answer was dropped, and it may have run. Check before retrying.";
 
+/** SDK 2.2 has McpServer but no extension types. */
+type SdkOptions = NonNullable<ConstructorParameters<typeof McpServer>[1]>;
+type SdkExtension = SdkOptions extends { extensions?: readonly (infer Extension)[] }
+  ? Readonly<Extension>
+  : never;
+
 /** Options for {@link createMcpServer}. */
 export interface McpServerOptions {
+  /** SDK extensions to load alongside the tools (SDK 2.5+). */
+  readonly extensions?: readonly SdkExtension[];
   /** Asked before and after each call: a reason or a throw turns it away, `undefined` doesn't. */
   readonly refuse?: () => string | undefined | PromiseLike<string | undefined>;
   /** Argument repair by tool name, run before validation. A name off the list throws. */
@@ -53,14 +62,7 @@ export {
 } from "./mcp-answers.ts";
 
 /**
- * Creates an unconnected MCP server exposing the tools.
- *
- * Built on the low-level `Server` of MCP SDK v2, which the SDK marks
- * `@deprecated`, not on `McpServer`. `McpServer.registerTool` in 2.2.0 would
- * take the schema, but it answers `toString`, `constructor` and `__proto__` as
- * "Tool toString disabled" (a lookup that reaches `Object.prototype`), echoes a
- * raw tool name with newlines and escapes into its error, joins validation
- * failures into one line and passes a thrown message through unsanitized.
+ * McpServer hosts extensions. The adapter keeps both tool handlers.
  *
  * `details` reach the client only from a tool with `output`, as `structuredContent`:
  * clients that see structured output prefer it over `content` and would hide
@@ -78,9 +80,10 @@ export {
  *
  * @param info - Name, version and optional title, description, icons, website and instructions.
  * @param tools - Tools to serve.
- * @param options - The `refuse` guard and the argument repairs.
+ * @param options - Extensions, call guard and argument repairs.
  * @returns {Server} Unconnected MCP server.
  * @throws {ToolDefinitionError} When two tools share a name or a repair names none of them.
+ * @throws {TypeError} When the SDK can't load extensions.
  */
 export function createMcpServer(
   info: McpServerInfo,
@@ -88,10 +91,10 @@ export function createMcpServer(
   options: McpServerOptions = {},
 ): Server {
   const served = indexTools(tools);
-  const { refuse, prepareArguments } = options;
+  const { extensions, refuse, prepareArguments } = options;
   refuseStray([...served.keys()], "prepareArguments", prepareArguments);
   const { name, version, title, description, icons, websiteUrl, instructions } = info;
-  const server = new Server(
+  const { server } = new McpServer(
     {
       name,
       version,
@@ -100,9 +103,15 @@ export function createMcpServer(
       ...(icons === undefined ? {} : { icons: copyIcons(icons) }),
       websiteUrl,
     },
-    { capabilities: { tools: {} }, instructions },
+    { instructions, extensions },
   );
+  if (extensions?.length && server.getCapabilities().extensions === undefined) {
+    throw new TypeError("MCP extensions require @modelcontextprotocol/server 2.5 or later.");
+  }
 
+  server.assertCanSetRequestHandler("tools/list");
+  server.assertCanSetRequestHandler("tools/call");
+  server.registerCapabilities({ tools: {} });
   server.setRequestHandler("tools/list", () => ({ tools: listTools(tools) }));
   server.setRequestHandler("tools/call", async (request, ctx) => {
     const { name: called, arguments: args } = request.params;
