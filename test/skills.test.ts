@@ -1,4 +1,5 @@
-import { mkdir, mkdtempDisposable, rename, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { copyFile, mkdir, mkdtempDisposable, rename, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -34,18 +35,41 @@ async function addEcho(root: string) {
   return dir;
 }
 
+async function addCatalog(root: string) {
+  const dir = await addEcho(root);
+  await mkdir(join(root, "skills/again"));
+  await writeFile(
+    join(root, "skills/again/SKILL.md"),
+    "---\nname: again\ndescription: Repeat.\n---\n",
+  );
+  return dir;
+}
+
+it("serves the packed entry point over stdio and HTTP outside the checkout", async () => {
+  await using pkg = await tempPackage();
+  const archive = join(pkg.path, "tools.tgz");
+  const modules = join(pkg.path, "node_modules");
+  const installed = join(modules, "@agntn/tools");
+  await mkdir(installed, { recursive: true });
+  execFileSync("pnpm", ["--offline", "pack", "--out", archive]);
+  execFileSync("tar", ["-xzf", archive, "--strip-components=1", "-C", installed]);
+  await symlink(
+    join(import.meta.dirname, "../node_modules/@modelcontextprotocol"),
+    join(modules, "@modelcontextprotocol"),
+    "junction",
+  );
+  await addCatalog(pkg.path);
+  await copyFile(join(import.meta.dirname, "copies/skills.ts"), join(pkg.path, "check.mts"));
+  execFileSync(process.execPath, ["check.mts"], { cwd: pkg.path, timeout: 15_000 });
+}, 30_000);
+
 it("walks pages and reads the package's original files across fresh HTTP servers", async ({
   onTestFinished,
 }) => {
   await using pkg = await tempPackage();
-  const dir = await addEcho(pkg.path);
+  const dir = await addCatalog(pkg.path);
   const image = new Uint8Array([0xff, 0, 0x80]);
   await writeFile(join(dir, "sample.bin"), image);
-  await mkdir(join(pkg.path, "skills/again"));
-  await writeFile(
-    join(pkg.path, "skills/again/SKILL.md"),
-    "---\nname: again\ndescription: Repeat.\n---\n",
-  );
   const extensions = await loadPackageSkills(pkg.path, { pageSize: 1 });
   const events = new EventsExtension();
   events.registerEvent("word.echoed", {
