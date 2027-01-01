@@ -100,6 +100,22 @@ The typo never reached `execute`. The model gets told what it did wrong and what
 
 Install only what you ship. An MCP server doesn't need the AI SDK, and nobody makes it pretend. Every host has its own page with the gotchas: [tools.agntn.dev/hosts](https://tools.agntn.dev/hosts).
 
+### Remote skills in Pi and OMP
+
+Already connected to an MCP server? No need to install the package just for its `SKILL.md`. Register the commands once in your extension:
+
+```ts
+import { registerMcpSkills } from "@agntn/tools/skills-client";
+
+registerMcpSkills(pi, { slugs: client });
+```
+
+Only these commands need `@modelcontextprotocol/client`. If the project already uses that client, npm checks the version even without the commands. Use 2.4 or newer in the 2.x series.
+
+Pick a skill with `/mcp-skill` or go straight to `/mcp-skill slugs skill://slugs/SKILL.md`. Two servers, two `slugs`? The picker puts the server name first. Installed skills take precedence.
+
+Approve the instructions for your next turn. For a supporting file, use `/mcp-skill-file references/examples.md` on the last skill you approved. Neither command installs a skill or runs a script.
+
 ## 🚫 What this does not do
 
 It doesn't run your server or pick a transport. Stdio, HTTP, in memory, your call. Unless you ask `runCli` for its `mcp` command. That one is stdio. And it isn't a schema library. TypeBox does that part, this just makes sure every host sees the same one.

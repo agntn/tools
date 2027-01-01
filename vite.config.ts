@@ -48,6 +48,8 @@ export default defineConfig({
               package: "@earendil-works/pi-coding-agent",
             },
             { from: "package", name: ["Context", "ToolContext"], package: "@opencode/plugin" },
+            /* The extension borrows connected clients from the host. */
+            { from: "package", name: "Client", package: "@modelcontextprotocol/client" },
             /* `serveStdio` takes the transport over and sets its handlers. */
             {
               from: "package",
