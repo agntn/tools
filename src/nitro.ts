@@ -3,6 +3,7 @@ import { defineMcpTool, toolResult, type McpTool } from "nitro-mcp-toolkit";
 
 import { toH3Tools } from "./h3.ts";
 import type { ToolDefinition } from "./index.ts";
+import type { McpToolOptions } from "./by-name.ts";
 
 export type { McpHost } from "./mcp-answers.ts";
 
@@ -28,13 +29,16 @@ function standard(schema: object): StandardJSONSchemaV1<unknown, Record<string, 
  *
  * @param info - Server name for tool errors.
  * @param tools - Tools to serve.
+ * @param options - Repairs keyed by tool name, applied before validation.
  * @returns {McpTool[]} Toolkit definitions in the order given.
+ * @throws {ToolDefinitionError} On duplicate names or a repair for an unlisted tool.
  */
 export function toNitroTools(
   info: { readonly name: string },
   tools: readonly ToolDefinition[],
+  options: McpToolOptions = {},
 ): McpTool[] {
-  return toH3Tools(info, tools).map(({ inputSchema, outputSchema, handler, ...entry }) =>
+  return toH3Tools(info, tools, options).map(({ inputSchema, outputSchema, handler, ...entry }) =>
     defineMcpTool({
       ...entry,
       inputSchema: standard(inputSchema ?? {}),

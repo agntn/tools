@@ -13,6 +13,7 @@ import type {
   ToolAnnotations,
 } from "@modelcontextprotocol/server";
 
+import { byName, refuseStray, type McpToolOptions } from "./by-name.ts";
 import { causeLines, thrownMessage } from "./causes.ts";
 import {
   indexTools,
@@ -120,6 +121,29 @@ export function listTools(tools: readonly ToolDefinition[]): Tool[] {
 }
 
 /**
+ * Check repairs against the list the adapter publishes. A typo would silently skip a repair.
+ *
+ * @param tools - Tools to serve.
+ * @param repairs - Argument repairs by tool name.
+ * @returns {Tool[]} The entries for `tools/list`.
+ * @throws {ToolDefinitionError} On duplicate names or a repair for an unlisted tool.
+ */
+export function adapterTools(
+  tools: readonly ToolDefinition[],
+  repairs: McpToolOptions["prepareArguments"],
+): Tool[] {
+  const entries = listTools(tools);
+  if (repairs !== undefined) {
+    refuseStray(
+      entries.map(({ name }) => name),
+      "prepareArguments",
+      repairs,
+    );
+  }
+  return entries;
+}
+
+/**
  * Icons as the SDK types them, mutable arrays included.
  *
  * @param icons - Icons from a definition or the server info.
@@ -147,12 +171,28 @@ export interface McpCall {
  * @returns {Promise<CallToolResult>} The tool's text, or the sanitized error.
  */
 export async function callTool(request: McpCall): Promise<CallToolResult> {
+  return callWithRepair(request, undefined);
+}
+
+/**
+ * A missing return must fail validation, not run the tool with an empty object.
+ *
+ * @param request - The call as the client sent it.
+ * @param repairs - Argument repairs by tool name.
+ * @returns {Promise<CallToolResult>} The tool's answer or a sanitized error.
+ */
+export async function callWithRepair(
+  request: McpCall,
+  repairs: McpToolOptions["prepareArguments"],
+): Promise<CallToolResult> {
   const { info, tools, name, args = {}, context = {} } = request;
   const tool = tools.find((candidate) => candidate.name === name);
   if (!tool) return errorResult(`Unknown ${info.name} tool: ${JSON.stringify(name)}`);
 
   try {
-    return answer(tool, await invokeTool(tool, args, context));
+    const repair = byName(repairs, name);
+    const input = repair === undefined ? args : ((await repair(args ?? {})) ?? null);
+    return answer(tool, await invokeTool(tool, input, context));
   } catch (error) {
     return thrownResult(tool, error);
   }
@@ -165,7 +205,7 @@ export async function callTool(request: McpCall): Promise<CallToolResult> {
  * @param error - What was thrown.
  * @returns {CallToolResult} The lines of a refused input, or the failure with its causes.
  */
-export function thrownResult(tool: ToolDefinition, error: unknown): CallToolResult {
+function thrownResult(tool: ToolDefinition, error: unknown): CallToolResult {
   if (error instanceof ToolInputError) return errorResult(...error.lines);
   return errorResult(`${tool.name} failed: ${thrownMessage(error)}`, ...causeLines(error));
 }
@@ -305,21 +345,24 @@ async function fingerprint(question: HostQuestion): Promise<string> {
  * @returns {Promise<CallToolResult | InputRequiredResult>} The answer, or the question to send.
  */
 export async function callAsking(
-  request: McpCall,
+  request: McpCall & McpToolOptions,
   round: QuestionRound | undefined,
 ): Promise<CallToolResult | InputRequiredResult> {
-  if (!round) return await callTool(request);
+  if (!round) return await callWithRepair(request, request.prepareArguments);
   const halt = new AbortController();
   const { progress, signal } = request.context ?? {};
-  const call = callTool({
-    ...request,
-    context: {
-      ...request.context,
-      signal: signal ? AbortSignal.any([signal, halt.signal]) : halt.signal,
-      ...(progress ? { progress: quietOnQuestion(progress, round) } : {}),
-      ask: round.ask,
+  const call = callWithRepair(
+    {
+      ...request,
+      context: {
+        ...request.context,
+        signal: signal ? AbortSignal.any([signal, halt.signal]) : halt.signal,
+        ...(progress ? { progress: quietOnQuestion(progress, round) } : {}),
+        ask: round.ask,
+      },
     },
-  });
+    request.prepareArguments,
+  );
   const result = await Promise.race([call, round.stopped()]);
   const pending = round.pending();
   if (pending === undefined && result !== undefined) return result;

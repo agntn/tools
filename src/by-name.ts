@@ -2,6 +2,12 @@
 
 import { ToolDefinitionError } from "./index.ts";
 
+/** Argument repairs shared by MCP hosts. */
+export interface McpToolOptions {
+  /** Runs before validation. A name outside the tool list throws at registration. */
+  readonly prepareArguments?: Readonly<Record<string, (args: unknown) => unknown>>;
+}
+
 /**
  * Throws when an option names an unregistered tool, since a typo would drop its entry silently.
  *

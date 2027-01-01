@@ -1594,15 +1594,16 @@ const signal = defineTool({
 /**
  * A real SDK client talking Streamable HTTP to an h3-mcp handler, through `app.fetch`.
  *
+ * @param options - Repairs to install on the handler.
  * @returns {Promise<Client>} Connected client.
  */
-async function h3Client(): Promise<Client> {
+async function h3Client(options: Pick<McpServerOptions, "prepareArguments"> = {}): Promise<Client> {
   const app = new H3().all(
     "/mcp",
     defineMcpHandler({
       name: "demo",
       version: "0.0.0",
-      tools: toH3Tools({ name: "demo" }, [echo, slow, signal, count]),
+      tools: toH3Tools({ name: "demo" }, [echo, slow, signal, count], options),
     }),
   );
   const transport = new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
@@ -1618,6 +1619,14 @@ describe.each([
   ["legacy", "2025-11-25"],
   ["modern", "2026-07-28"],
 ] as const)("Nitro MCP Toolkit (%s)", (era, revision) => {
+  it("validates the repaired word and returns its count", async () => {
+    const tools = toNitroTools({ name: "demo" }, [count], wordOptions);
+    await using client = await createMcpTestClient(createNitroHandler({ tools }), { era });
+    const call = (id: unknown) => client.callTool({ name: count.name, arguments: { id } });
+    expect(await call("hello")).toMatchObject({ structuredContent: { word: "hello", letters: 5 } });
+    expect(await call(7)).toMatchObject({ isError: true });
+  });
+
   it("lists both schemas and keeps validation errors out of structured content", async () => {
     const tools = toNitroTools({ name: "demo" }, [count]);
     await using client = await createMcpTestClient(createNitroHandler({ tools }), { era });
@@ -1728,7 +1737,7 @@ describe("h3-mcp adapter", () => {
 });
 
 /** What a toolkit server passes `toToolkitTools`. */
-interface ToolkitReads {
+interface ToolkitReads extends Pick<McpServerOptions, "prepareArguments"> {
   readonly elicitation?: boolean;
   readonly capabilities?: boolean;
 }
@@ -1751,6 +1760,7 @@ function toolkitServer(tools: readonly ToolDefinition[], reads: ToolkitReads = {
       ? { elicitation: () => ({ supports: () => canAsk(capabilities()) }) }
       : {}),
     ...(reads.capabilities === true ? { capabilities } : {}),
+    prepareArguments: reads.prepareArguments,
   };
   for (const tool of toToolkitTools({ name: "demo" }, tools, options)) {
     server.registerTool(
@@ -4644,6 +4654,40 @@ const store = defineTool({
     stored++;
     return { content: [{ type: "text", text: `stored ${word}` }], details: null };
   },
+});
+
+const wordOptions = {
+  prepareArguments: {
+    demo_count: async (args: unknown) =>
+      typeof args === "object" && args !== null && "id" in args ? { word: args.id } : args,
+  },
+};
+
+describe("argument repair in HTTP adapters", () => {
+  it.each([
+    ["H3", toH3Tools],
+    ["Nitro", toNitroTools],
+    ["Toolkit", toToolkitTools],
+  ] as const)("rejects an unserved repair in %s", (_host, adapt) => {
+    expect(() => adapt({ name: "demo" }, [echo], wordOptions)).toThrow(
+      new ToolDefinitionError('prepareArguments names "demo_count", which isn\'t in the tool list'),
+    );
+  });
+
+  it.each([
+    ["H3", () => h3Client(wordOptions)],
+    ["Toolkit", () => toolkitClient(toolkitServer([count, echo], wordOptions))],
+  ] as const)("repairs only the named tool in %s before validation", async (_host, connect) => {
+    const client = await connect();
+    const call = (id: unknown) => client.callTool({ name: count.name, arguments: { id } });
+    expect(await call("hello")).toMatchObject({ structuredContent: { word: "hello", letters: 5 } });
+    const invalid = await call(7);
+    expect(invalid.isError).toBe(true);
+    expect(JSON.stringify(invalid.content)).toContain("/word");
+    expect(await client.callTool({ name: echo.name, arguments: { id: "hi" } })).toMatchObject({
+      isError: true,
+    });
+  });
 });
 
 describe("argument repair over MCP", () => {
