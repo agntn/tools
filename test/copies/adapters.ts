@@ -8,7 +8,12 @@ import { createCli } from "../../dist/cli.mjs";
 import { createEventExtensions, defineEvent } from "../../dist/events.mjs";
 import { toH3Tools } from "../../dist/h3.mjs";
 import { createHttpHandler } from "../../dist/http.mjs";
-import { invokeTool, validateInput, type ToolDefinition } from "../../dist/index.mjs";
+import {
+  defineTool as defineBuiltTool,
+  invokeTool,
+  validateInput,
+  type ToolDefinition,
+} from "../../dist/index.mjs";
 import { callTool, createMcpServer, listTools } from "../../dist/mcp.mjs";
 import { registerOmpTools } from "../../dist/omp.mjs";
 import { registerOpencodeTools } from "../../dist/opencode.mjs";
@@ -85,6 +90,7 @@ declare const ompOptions: Parameters<typeof registerOmpTools>[2];
 declare const opencode: Parameters<typeof registerOpencodeTools>[0];
 
 export const list: readonly ToolDefinition[] = tools;
+for (const stored of list) defineBuiltTool(stored);
 
 export const surfaces = [
   createMcpServer(info, tools),

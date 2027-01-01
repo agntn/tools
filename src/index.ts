@@ -206,14 +206,14 @@ const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
  * @returns {ToolDefinition<Input, Details, Name>} The same definition, typed.
  */
 export function defineTool<
-  const Input extends TObject,
+  const Input extends ToolInput,
   Details,
   const Name extends string = string,
 >(
   tool: ToolDefinition<Input, Details, Name> & { readonly readOnlyWhen?: undefined },
 ): ToolDefinition<Input, Details, Name> & { readonly readOnlyWhen?: undefined };
 export function defineTool<
-  const Input extends TObject,
+  const Input extends ToolInput,
   Details,
   const Name extends string = string,
 >(tool: ToolDefinition<Input, Details, Name>): ToolDefinition<Input, Details, Name>;
