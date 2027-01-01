@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, mkdtempDisposable, rename, symlink, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtempDisposable,
+  readFile,
+  rename,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -45,7 +53,7 @@ async function addCatalog(root: string) {
   return dir;
 }
 
-it("serves the packed entry point over stdio and HTTP outside the checkout", async () => {
+it("runs the packed skill example and serves skills over stdio and HTTP outside the checkout", async () => {
   await using pkg = await tempPackage();
   const archive = join(pkg.path, "tools.tgz");
   const modules = join(pkg.path, "node_modules");
@@ -58,6 +66,17 @@ it("serves the packed entry point over stdio and HTTP outside the checkout", asy
     join(modules, "@modelcontextprotocol"),
     "junction",
   );
+  const skill = await readFile(join(installed, "skills/tools-define/SKILL.md"), "utf8");
+  const example = /^```js\r?\n([\s\S]*?)^```/m.exec(skill)?.[1];
+  if (!example) throw new Error("Missing JavaScript example in tools-define");
+  const output = execFileSync(process.execPath, ["--input-type=module"], {
+    cwd: pkg.path,
+    input: example,
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  expect(output.trim()).toBe("16\nInvalid arguments at /spiders: must be >= 0");
+
   await addCatalog(pkg.path);
   await copyFile(join(import.meta.dirname, "copies/skills.ts"), join(pkg.path, "check.mts"));
   execFileSync(process.execPath, ["check.mts"], { cwd: pkg.path, timeout: 15_000 });
