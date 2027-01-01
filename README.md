@@ -86,17 +86,18 @@ The typo never reached `execute`. The model gets told what it did wrong and what
 
 ## 🤖 Hosts
 
-| Host     | Adapter                                              | Peer                                |
-| -------- | ---------------------------------------------------- | ----------------------------------- |
-| MCP      | `createMcpServer` from `@agntn/tools/mcp`            | `@modelcontextprotocol/server`      |
-| H3       | `toH3Tools` from `@agntn/tools/h3`                   | `h3-mcp`                            |
-| Docus    | `toToolkitTools` from `@agntn/tools/toolkit`         | `zod`, beside `@nuxtjs/mcp-toolkit` |
-| Pi       | `registerPiTools` from `@agntn/tools/pi`             | `@earendil-works/pi-coding-agent`   |
-| OMP      | `registerOmpTools` from `@agntn/tools/omp`           | `@oh-my-pi/pi-coding-agent`         |
-| OpenCode | `registerOpencodeTools` from `@agntn/tools/opencode` | `@opencode/plugin`, types only      |
-| AI SDK   | `toAiTool` from `@agntn/tools/ai`                    | `ai`                                |
-| CLI      | `runCli` from `@agntn/tools/cli`                     | none                                |
-| HTTP     | `createHttpHandler` from `@agntn/tools/http`         | none                                |
+| Host     | Adapter                                              | Peer                              |
+| -------- | ---------------------------------------------------- | --------------------------------- |
+| MCP      | `createMcpServer` from `@agntn/tools/mcp`            | `@modelcontextprotocol/server`    |
+| H3       | `toH3Tools` from `@agntn/tools/h3`                   | `h3-mcp`                          |
+| Docus    | `toToolkitTools` from `@agntn/tools/toolkit`         | `zod`, beside Toolkit 0.x         |
+| Nitro    | `toNitroTools` from `@agntn/tools/nitro`             | `nitro-mcp-toolkit` (Toolkit 1.x) |
+| Pi       | `registerPiTools` from `@agntn/tools/pi`             | `@earendil-works/pi-coding-agent` |
+| OMP      | `registerOmpTools` from `@agntn/tools/omp`           | `@oh-my-pi/pi-coding-agent`       |
+| OpenCode | `registerOpencodeTools` from `@agntn/tools/opencode` | `@opencode/plugin`, types only    |
+| AI SDK   | `toAiTool` from `@agntn/tools/ai`                    | `ai`                              |
+| CLI      | `runCli` from `@agntn/tools/cli`                     | none                              |
+| HTTP     | `createHttpHandler` from `@agntn/tools/http`         | none                              |
 
 Install only what you ship. An MCP server doesn't need the AI SDK, and nobody makes it pretend. Every host has its own page with the gotchas: [tools.agntn.dev/hosts](https://tools.agntn.dev/hosts).
 

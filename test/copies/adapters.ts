@@ -7,6 +7,7 @@ import { toAiTool, toAiTools } from "../../dist/ai.mjs";
 import { createCli } from "../../dist/cli.mjs";
 import { createEventExtensions, defineEvent } from "../../dist/events.mjs";
 import { toH3Tools } from "../../dist/h3.mjs";
+import { toNitroTools } from "../../dist/nitro.mjs";
 import { createHttpHandler } from "../../dist/http.mjs";
 import {
   defineTool as defineBuiltTool,
@@ -100,6 +101,7 @@ export const surfaces = [
   callTool({ info, tools, name: pick.name }),
   invokeTool(pick, { word: "hi" }),
   toH3Tools(info, tools),
+  toNitroTools(info, tools),
   createHttpHandler({ ...info, version: "0.0.0" }, tools),
   toToolkitTools(info, tools),
   toAiTool(pick),

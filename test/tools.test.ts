@@ -16,6 +16,8 @@ import { MockLanguageModelV4 } from "ai/test";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { H3 } from "h3";
 import { defineMcpHandler } from "h3-mcp";
+import { createMcpHandler as createNitroHandler } from "nitro-mcp-toolkit";
+import { createMcpTestClient } from "nitro-mcp-toolkit/testing";
 import { Client as SdkV1Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport as SdkV1Transport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport as SdkV1HttpClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -53,6 +55,7 @@ import {
   type ToolResult,
 } from "../src/index.ts";
 import { toH3Tools } from "../src/h3.ts";
+import { toNitroTools } from "../src/nitro.ts";
 import { createHttpHandler } from "../src/http.ts";
 import {
   callTool,
@@ -1610,6 +1613,49 @@ async function h3Client(): Promise<Client> {
   await client.connect(transport);
   return client;
 }
+
+describe.each([
+  ["legacy", "2025-11-25"],
+  ["modern", "2026-07-28"],
+] as const)("Nitro MCP Toolkit (%s)", (era, revision) => {
+  it("lists both schemas and keeps validation errors out of structured content", async () => {
+    const tools = toNitroTools({ name: "demo" }, [count]);
+    await using client = await createMcpTestClient(createNitroHandler({ tools }), { era });
+    expect((await client.listTools()).tools).toMatchObject(listTools([count]));
+    const call = (word: string) => client.callTool({ name: count.name, arguments: { word } });
+    expect(await call("hello")).toMatchObject({
+      content: [{ type: "text", text: "hello has 5 letters" }],
+      structuredContent: { word: "hello", letters: 5 },
+    });
+    const invalid = await call("too many letters");
+    expect(invalid.isError).toBe(true);
+    expect(invalid.structuredContent).toBeUndefined();
+    expect(JSON.stringify(invalid.content)).toContain("word");
+    expect(await call("fail")).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: "cannot count fail" }],
+    });
+  });
+
+  it("keeps the POST, metadata, signal and progress stream", async () => {
+    const tools = toNitroTools({ name: "demo" }, [peek, signal]);
+    await using client = await createMcpTestClient(createNitroHandler({ tools }), {
+      era,
+      headers: { "x-session": "nitro" },
+    });
+    const updates: unknown[] = [];
+    await client.callTool(taggedPeek, { onprogress: (update) => updates.push(update) });
+    const host = peeked();
+    expect(host?.request?.method).toBe("POST");
+    expect(host?.request?.headers.get("mcp-protocol-version")).toBe(revision);
+    expect(host?.request?.headers.get("x-session")).toBe("nitro");
+    expect(host?.meta).toMatchObject(TAGGED);
+    expect(updates).toEqual([{ progress: 1, message: "looking" }]);
+    expect(await client.callTool({ name: signal.name, arguments: {} })).toMatchObject({
+      content: [{ type: "text", text: "true" }],
+    });
+  });
+});
 
 describe("h3-mcp adapter", () => {
   it("lists over h3-mcp what tools/list answers", async () => {

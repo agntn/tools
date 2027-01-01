@@ -18,6 +18,7 @@ export default defineBuildConfig({
         "./src/h3.ts",
         "./src/http.ts",
         "./src/toolkit.ts",
+        "./src/nitro.ts",
         "./src/pi.ts",
         "./src/omp.ts",
         "./src/opencode.ts",
