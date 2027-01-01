@@ -38,6 +38,7 @@ import {
   causeText,
   defineTool,
   indexTools,
+  selectTools,
   sanitizeLine,
   sanitizeText,
   ToolDefinitionError,
@@ -1135,6 +1136,74 @@ async function mcpClient(
   return client;
 }
 
+describe("selectTools", () => {
+  it("keeps local exports out of Worker discovery and dispatch without loading them", async () => {
+    const load = vi.fn(async () => echo);
+    const executor = lazy(load);
+    const reader = defineTool({
+      ...echo,
+      name: "telegram_export",
+      requirements: { localFiles: true },
+      async execute(input, context) {
+        return (await executor()).execute(input, context);
+      },
+    });
+    const post = defineTool({ ...echo, name: "telegram_post", openWorld: true });
+    const definitions = [reader, post];
+    const worker = selectTools(definitions, { runtime: "worker" });
+    const local = selectTools(definitions, { runtime: "node", localFiles: true });
+    expect(worker.excluded).toEqual([{ name: reader.name, reason: "localFiles" }]);
+    expect([...indexTools(worker.tools).keys()]).toEqual([post.name]);
+    const remote = await mcpClient(worker.tools);
+    expect((await remote.listTools()).tools.map((tool) => tool.name)).toEqual([post.name]);
+    const call = { name: reader.name, arguments: { word: "hello" } };
+    expect(await remote.callTool(call)).toMatchObject({
+      isError: true,
+      content: [{ text: 'Unknown demo tool: "telegram_export"' }],
+    });
+    expect(await remote.callTool({ ...call, name: post.name })).toMatchObject({
+      content: [{ text: "hello" }],
+    });
+    expect(load).not.toHaveBeenCalled();
+    const desktop = await mcpClient(local.tools);
+    expect((await desktop.listTools()).tools.map((tool) => tool.name)).toEqual([
+      reader.name,
+      post.name,
+    ]);
+    expect(await desktop.callTool(call)).toMatchObject({ content: [{ text: "hello" }] });
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it("requires one supported runtime and every named provider and credential", () => {
+    const tool = defineTool({
+      ...echo,
+      requirements: {
+        runtimes: ["node", "bun"],
+        providers: ["feed", "archive"],
+        credentials: ["reader", "writer"],
+      },
+    });
+    const host = {
+      runtime: "bun",
+      providers: new Set(["feed", "archive"]),
+      credentials: new Set(["reader", "writer"]),
+    };
+    expect(selectTools([tool], host).tools).toEqual([tool]);
+    expect(selectTools([tool], { runtime: "worker" }).excluded).toEqual([
+      { name: echo.name, reason: "runtime", runtime: "worker" },
+    ]);
+    expect(selectTools([tool], { ...host, providers: new Set(["feed"]) }).excluded).toEqual([
+      { name: echo.name, reason: "provider", provider: "archive" },
+    ]);
+    expect(selectTools([tool], { ...host, credentials: new Set(["reader"]) }).excluded).toEqual([
+      { name: echo.name, reason: "credential", credential: "writer" },
+    ]);
+    expect(selectTools([echo], { ...host, allow: () => false })).toEqual({
+      tools: [],
+      excluded: [{ name: echo.name, reason: "policy" }],
+    });
+  });
+});
 describe("MCP adapter", () => {
   it("lists the schema verbatim with the title and annotations from the effect", async () => {
     const client = await mcpClient();
