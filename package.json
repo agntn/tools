@@ -29,6 +29,10 @@
       "types": "./dist/skills.d.mts",
       "import": "./dist/skills.mjs"
     },
+    "./skills-client": {
+      "types": "./dist/skills-client.d.mts",
+      "import": "./dist/skills-client.mjs"
+    },
     "./events": {
       "types": "./dist/events.d.mts",
       "import": "./dist/events.mjs"
@@ -104,6 +108,7 @@
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=0.84.2 <2",
+    "@modelcontextprotocol/client": "*",
     "@modelcontextprotocol/server": ">=2.2.0 <3",
     "@oh-my-pi/pi-coding-agent": ">=18.0.0 <20",
     "@opencode/plugin": ">=2.3.0 <3",
@@ -113,6 +118,9 @@
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@modelcontextprotocol/client": {
       "optional": true
     },
     "@modelcontextprotocol/server": {

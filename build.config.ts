@@ -12,6 +12,7 @@ export default defineBuildConfig({
         "./src/index.ts",
         "./src/mcp.ts",
         "./src/skills.ts",
+        "./src/skills-client.ts",
         "./src/events.ts",
         "./src/stdio.ts",
         "./src/h3.ts",

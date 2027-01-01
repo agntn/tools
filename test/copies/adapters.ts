@@ -2,6 +2,7 @@
  * A tool built from `src` handed to the adapters built into `dist`. Two copies of the package,
  * each with its own TypeBox, the way a docs site and its library meet: both must fit.
  */
+import type { Client } from "@modelcontextprotocol/client";
 import { toAiTool, toAiTools } from "../../dist/ai.mjs";
 import { createCli } from "../../dist/cli.mjs";
 import { createEventExtensions, defineEvent } from "../../dist/events.mjs";
@@ -12,6 +13,7 @@ import { callTool, createMcpServer, listTools } from "../../dist/mcp.mjs";
 import { registerOmpTools } from "../../dist/omp.mjs";
 import { registerOpencodeTools } from "../../dist/opencode.mjs";
 import { registerPiTools } from "../../dist/pi.mjs";
+import { registerMcpSkills } from "../../dist/skills-client.mjs";
 import { toToolkitTools } from "../../dist/toolkit.mjs";
 import { Type, defineTool } from "../../src/index.ts";
 
@@ -48,6 +50,7 @@ const extensions = createEventExtensions([
   }),
 ]);
 
+declare const client: Client;
 declare const pi: Parameters<typeof registerPiTools>[0];
 declare const omp: Parameters<typeof registerOmpTools>[0];
 declare const ompOptions: Parameters<typeof registerOmpTools>[2];
@@ -68,6 +71,8 @@ export const surfaces = [
   toAiTool(pick),
   toAiTools(tools),
   createCli({ ...info, tools }),
+  registerMcpSkills(pi, { demo: client }),
+  registerMcpSkills(omp, { demo: client }),
   registerPiTools(pi, tools),
   registerOmpTools(omp, tools, ompOptions),
   registerOpencodeTools(opencode, tools),
