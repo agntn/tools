@@ -8,7 +8,12 @@ import { createCli } from "../../dist/cli.mjs";
 import { createEventExtensions, defineEvent } from "../../dist/events.mjs";
 import { toH3Tools } from "../../dist/h3.mjs";
 import { createHttpHandler } from "../../dist/http.mjs";
-import { invokeTool, type ToolDefinition } from "../../dist/index.mjs";
+import {
+  defineTool as defineBuiltTool,
+  invokeTool,
+  validateInput,
+  type ToolDefinition,
+} from "../../dist/index.mjs";
 import { callTool, createMcpServer, listTools } from "../../dist/mcp.mjs";
 import { registerOmpTools } from "../../dist/omp.mjs";
 import { registerOpencodeTools } from "../../dist/opencode.mjs";
@@ -33,7 +38,35 @@ const pick = defineTool({
   },
 });
 
-const tools = [pick];
+const repeat = defineTool({
+  name: "copies_repeat",
+  title: "Repeat",
+  description: "Repeats a word.",
+  effect: "read",
+  input: Type.Object(
+    { word: Type.String(), count: Type.Integer(), suffix: Type.Optional(Type.String()) },
+    { additionalProperties: false },
+  ),
+  execute({ word, count, suffix }) {
+    return { content: [], details: word.repeat(count) + (suffix ?? "") };
+  },
+});
+
+const checked = validateInput(repeat, { word: "hi", count: 2 });
+if (checked.ok) checked.value.word.repeat(checked.value.count);
+
+const greeting = defineTool({
+  name: "copies_greet",
+  title: "Greet",
+  description: "Says hello.",
+  effect: "read",
+  input: Type.Object({ name: Type.Optional(Type.String()) }, { additionalProperties: false }),
+  execute({ name }) {
+    return { content: [], details: `Hello, ${name ?? "world"}` };
+  },
+});
+
+const tools = [greeting, pick, repeat];
 const info = { name: "copies", version: "0.0.0", description: "Two copies." };
 const extensions = createEventExtensions([
   defineEvent({
@@ -57,6 +90,7 @@ declare const ompOptions: Parameters<typeof registerOmpTools>[2];
 declare const opencode: Parameters<typeof registerOpencodeTools>[0];
 
 export const list: readonly ToolDefinition[] = tools;
+for (const stored of list) defineBuiltTool(stored);
 
 export const surfaces = [
   createMcpServer(info, tools),
@@ -69,6 +103,7 @@ export const surfaces = [
   createHttpHandler({ ...info, version: "0.0.0" }, tools),
   toToolkitTools(info, tools),
   toAiTool(pick),
+  toAiTool(repeat),
   toAiTools(tools),
   createCli({ ...info, tools }),
   registerMcpSkills(pi, { demo: client }),

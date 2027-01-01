@@ -146,8 +146,11 @@ export interface ToolCallContext {
   host?: unknown;
 }
 
+/** Across TypeBox copies, bare TObject narrows required to a single key. */
+type ToolInput = Omit<TObject, "required"> & { required: string[] | undefined };
+
 export interface ToolDefinition<
-  Input extends TObject = TObject,
+  Input extends ToolInput = ToolInput,
   Details = unknown,
   Name extends string = string,
 > {
@@ -203,14 +206,14 @@ const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
  * @returns {ToolDefinition<Input, Details, Name>} The same definition, typed.
  */
 export function defineTool<
-  const Input extends TObject,
+  const Input extends ToolInput,
   Details,
   const Name extends string = string,
 >(
   tool: ToolDefinition<Input, Details, Name> & { readonly readOnlyWhen?: undefined },
 ): ToolDefinition<Input, Details, Name> & { readonly readOnlyWhen?: undefined };
 export function defineTool<
-  const Input extends TObject,
+  const Input extends ToolInput,
   Details,
   const Name extends string = string,
 >(tool: ToolDefinition<Input, Details, Name>): ToolDefinition<Input, Details, Name>;
@@ -368,7 +371,7 @@ export function indexTools(tools: readonly ToolDefinition[]): ReadonlyMap<string
   return byName;
 }
 
-export type InputCheck<Input extends TObject> =
+export type InputCheck<Input extends ToolInput> =
   | { ok: true; value: Static<Input> }
   | { ok: false; lines: readonly string[]; issues: readonly InputIssue[] };
 
@@ -386,7 +389,7 @@ export type InputCheck<Input extends TObject> =
  * @param args - Arguments as received from the host.
  * @returns {InputCheck<Input>} The typed value, or the failures, one per line.
  */
-export function validateInput<Input extends TObject>(
+export function validateInput<Input extends ToolInput>(
   tool: ToolDefinition<Input, unknown>,
   args: unknown,
 ): InputCheck<Input> {

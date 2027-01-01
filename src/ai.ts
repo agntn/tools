@@ -6,7 +6,7 @@
  */
 
 import { jsonSchema, tool, type JSONValue, type Tool } from "ai";
-import type { Static, TObject } from "typebox";
+import type { Static } from "typebox";
 
 import { throwWithCauses } from "./causes.ts";
 import {
@@ -57,7 +57,7 @@ export type AiToolOutput<Details> = OutputDetails<Details> & {
  * @param definition - Tool to convert.
  * @returns {Tool} AI SDK tool.
  */
-export function toAiTool<Input extends TObject, Details>(
+export function toAiTool<Input extends ToolDefinition["input"], Details>(
   definition: ToolDefinition<Input, Details>,
 ): Tool<Static<Input>, AiToolOutput<Details>> {
   // Built on concrete types and narrowed once on return: the AI SDK's
