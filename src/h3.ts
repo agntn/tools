@@ -4,12 +4,13 @@
 
 import type { JsonSchema, ToolDefinition as H3ToolDefinition } from "h3-mcp";
 
+import type { McpToolOptions } from "./by-name.ts";
 import { type ToolCallContext, type ToolDefinition } from "./index.ts";
 import {
+  adapterTools,
   askForm,
   callAsking,
   canAsk,
-  listTools,
   mcpHost,
   progressSteps,
   questionRound,
@@ -39,14 +40,17 @@ export type H3Tool = H3ToolDefinition<JsonSchema>;
  *
  * @param info - Server info; `name` is the word in the message for an unknown tool.
  * @param tools - Tools to serve.
+ * @param options - Repairs keyed by tool name, applied before validation.
  * @returns {H3Tool[]} Tool definitions in the order given.
- * @throws {ToolDefinitionError} When two tools share a name.
+ * @throws {ToolDefinitionError} On duplicate names or a repair for an unlisted tool.
  */
 export function toH3Tools(
   info: { readonly name: string },
   tools: readonly ToolDefinition[],
+  options: McpToolOptions = {},
 ): H3Tool[] {
-  return listTools(tools).map((entry) => ({
+  const { prepareArguments } = options;
+  return adapterTools(tools, prepareArguments).map((entry) => ({
     name: entry.name,
     title: entry.title,
     description: entry.description,
@@ -65,7 +69,10 @@ export function toH3Tools(
         ...mcpHost({ request: event.req, meta: mcp?.meta }),
         ...(progress === undefined ? {} : { progress: numbered(progress) }),
       };
-      return await callAsking({ info, tools, name: entry.name, args, context }, round);
+      return await callAsking(
+        { info, tools, name: entry.name, args, context, prepareArguments },
+        round,
+      );
     },
   }));
 }

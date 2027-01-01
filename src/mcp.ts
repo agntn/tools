@@ -10,7 +10,7 @@ import {
   type StandardSchemaV1,
 } from "@modelcontextprotocol/server";
 
-import { byName, refuseStray } from "./by-name.ts";
+import { refuseStray, type McpToolOptions } from "./by-name.ts";
 import { thrownMessage } from "./causes.ts";
 import { indexTools, type ToolDefinition } from "./index.ts";
 import {
@@ -26,7 +26,6 @@ import {
   openaiElicitRequest,
   progressSteps,
   questionRound,
-  thrownResult,
   type McpServerInfo,
   type ProgressParams,
 } from "./mcp-answers.ts";
@@ -42,11 +41,9 @@ type SdkExtension = SdkOptions extends { extensions?: readonly (infer Extension)
   : never;
 
 /** Tool options for {@link createMcpServer}. */
-export interface McpServerOptions {
+export interface McpServerOptions extends McpToolOptions {
   /** Asked before and after each call: a reason or a throw turns it away, `undefined` doesn't. */
   readonly refuse?: () => string | undefined | PromiseLike<string | undefined>;
-  /** Argument repair by tool name, run before validation. A name off the list throws. */
-  readonly prepareArguments?: Readonly<Record<string, (args: unknown) => unknown>>;
 }
 
 /** Pass `extensions` to get the SDK host, even for an empty list. */
@@ -148,8 +145,6 @@ export function createMcpServer(
     const { name: called, arguments: args } = request.params;
     const tool = served.get(called);
     return await guarded(refuse, tool, async () => {
-      const prepared = await prepare(tool, byName(prepareArguments, called), args);
-      if ("failed" in prepared) return prepared.failed;
       const meta = ctx.mcpReq._meta;
       const progressToken = meta?.progressToken;
       const notify = (params: ProgressParams): void => {
@@ -185,32 +180,14 @@ export function createMcpServer(
             }
           : {}),
       };
-      return await callAsking({ info, tools, name: called, args: prepared.args, context }, round);
+      return await callAsking(
+        { info, tools, name: called, args, context, prepareArguments },
+        round,
+      );
     });
   });
 
   return extensions === undefined ? server : host;
-}
-
-/**
- * Runs a tool's repair. Nothing back becomes `null`, since a call reads `undefined` as `{}`.
- *
- * @param tool - The called tool, absent for an unknown name.
- * @param repair - Its repair, if any.
- * @param args - Arguments as the client sent them.
- * @returns {Promise<{ args: unknown } | { failed: CallToolResult }>} The input, or the throw.
- */
-async function prepare(
-  tool: ToolDefinition | undefined,
-  repair: ((args: unknown) => unknown) | undefined,
-  args: unknown,
-): Promise<{ readonly args: unknown } | { readonly failed: CallToolResult }> {
-  if (tool === undefined || repair === undefined) return { args };
-  try {
-    return { args: (await repair(args ?? {})) ?? null };
-  } catch (error) {
-    return { failed: thrownResult(tool, error) };
-  }
 }
 
 /**

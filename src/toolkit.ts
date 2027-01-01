@@ -4,10 +4,12 @@
 
 import { z } from "zod";
 
+import type { McpToolOptions } from "./by-name.ts";
 import { type Icon, type ToolCallContext, type ToolDefinition } from "./index.ts";
 import {
   ANSWER_TIMEOUT,
-  callTool,
+  adapterTools,
+  callWithRepair,
   copyIcons,
   fillsOpenaiForms,
   listTools,
@@ -49,8 +51,8 @@ export interface ToolkitExtra {
 /** The toolkit's `useMcpElicitation`, or anything that knows if the client fills forms. */
 export type ToolkitElicitation = () => { readonly supports: (mode?: "form") => boolean };
 
-/** How `toToolkitTools` reaches the person behind the client. */
-export interface ToolkitOptions {
+/** Argument repairs and client capabilities for Toolkit 0.x. */
+export interface ToolkitOptions extends McpToolOptions {
   /** Pass `useMcpElicitation` to give `execute` an `ask`. It runs in every handler. */
   readonly elicitation?: ToolkitElicitation;
   /**
@@ -98,16 +100,17 @@ export interface ToolkitTool {
  *
  * @param info - Server info; `name` is the word in the message for an unknown tool.
  * @param tools - Tools to serve.
- * @param options - Where `ask` comes from; without it there is none.
+ * @param options - Repairs before validation and client support for `ask`.
  * @returns {ToolkitTool[]} Tool definitions in the order given.
- * @throws {ToolDefinitionError} When two tools share a name.
+ * @throws {ToolDefinitionError} On duplicate names or a repair for an unlisted tool.
  */
 export function toToolkitTools(
   info: { readonly name: string },
   tools: readonly ToolDefinition[],
   options: ToolkitOptions = {},
 ): ToolkitTool[] {
-  return listTools(tools).map((entry) => ({
+  const { prepareArguments } = options;
+  return adapterTools(tools, prepareArguments).map((entry) => ({
     name: entry.name,
     title: entry.title,
     description: entry.description,
@@ -118,13 +121,16 @@ export function toToolkitTools(
       : { outputSchema: wireObject(entry.outputSchema, false) }),
     ...(entry._meta === undefined ? {} : { _meta: entry._meta }),
     handler: async (args, extra) =>
-      callTool({
-        info,
-        tools,
-        name: entry.name,
-        args,
-        context: { ...callContext(extra), ...formAsk(extra, options) },
-      }),
+      callWithRepair(
+        {
+          info,
+          tools,
+          name: entry.name,
+          args,
+          context: { ...callContext(extra), ...formAsk(extra, options) },
+        },
+        prepareArguments,
+      ),
   }));
 }
 
