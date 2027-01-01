@@ -102,13 +102,15 @@ Install only what you ship. An MCP server doesn't need the AI SDK, and nobody ma
 
 ### Remote skills in Pi and OMP
 
-Already connected to an MCP server? No need to install the package just for its `SKILL.md`. Add `@modelcontextprotocol/client` 2.6 or newer in the 2.x series and register the commands once in your extension:
+Already connected to an MCP server? No need to install the package just for its `SKILL.md`. Register the commands once in your extension:
 
 ```ts
 import { registerMcpSkills } from "@agntn/tools/skills-client";
 
 registerMcpSkills(pi, { slugs: client });
 ```
+
+Only these commands need `@modelcontextprotocol/client`. If the project already uses that client, npm checks the version even without the commands. Use 2.4 or newer in the 2.x series.
 
 Pick a skill with `/mcp-skill` or go straight to `/mcp-skill slugs skill://slugs/SKILL.md`. Two servers, two `slugs`? The picker puts the server name first. Installed skills take precedence.
 
