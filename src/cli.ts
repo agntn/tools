@@ -324,7 +324,7 @@ function toolFields(tool: ToolDefinition): Field[] {
     ...positional,
     ...Object.keys(properties).filter((key) => !positional.includes(key)),
   ];
-  const required = (tool.input.required as readonly string[] | undefined) ?? [];
+  const required = tool.input.required ?? [];
   const flags = new Set<string>();
   const fields = keys.map((key): Field => {
     const field: Field = {
