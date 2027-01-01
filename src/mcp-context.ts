@@ -21,8 +21,9 @@ export interface McpClientContext {
 }
 
 function hint(source: string, raw: unknown): McpHint | undefined {
-  if (typeof raw !== "string" || raw.length > 512) return;
+  if (typeof raw !== "string") return;
   const value = raw.trim();
+  if (value.length > 512) return;
   return /^[!-~]+$/.test(value) && !value.includes(",") ? { source, value } : undefined;
 }
 
@@ -85,20 +86,20 @@ function session(headers?: Headers): McpHint | undefined {
   );
 }
 
-function signals(meta: Metadata, headers?: Headers) {
+function signals(meta: Metadata, host: Pick<McpHost, "clientName" | "request">) {
   const openCode = hint("ai.opencode/sessionID", meta["ai.opencode/sessionID"]);
   const codex = hint(
     "x-codex-turn-metadata.thread_id",
     field(meta["x-codex-turn-metadata"], "thread_id"),
   );
   const requestId = hint("openai/request_id", meta["openai/request_id"]);
-  const info = field(meta["io.modelcontextprotocol/clientInfo"], "name");
+  const info = host.clientName ?? field(meta["io.modelcontextprotocol/clientInfo"], "name");
   const hints: McpHint<Product>[] = [];
   if (openCode) hints.push({ value: "opencode", source: openCode.source });
   if (codex) hints.push({ value: "codex", source: codex.source });
   const client = clientInfo(info, requestId?.value);
   if (client) hints.push(client);
-  const agent = namedClient("user-agent", headers?.get("user-agent"));
+  const agent = namedClient("user-agent", host.request?.headers.get("user-agent"));
   if (agent) hints.push(agent);
   return { hints, openCode, codex, requestId };
 }
@@ -111,9 +112,10 @@ function signals(meta: Metadata, headers?: Headers) {
  * @returns {McpClientContext} Product hints and the first valid ID of each kind with its source.
  */
 export function resolveMcpContext(host?: McpHost, verifiedClientId?: string): McpClientContext {
-  const headers = host?.request?.headers;
-  const meta = host?.meta ?? {};
-  const { hints, openCode, codex, requestId } = signals(meta, headers);
+  const input: Partial<McpHost> = host ?? {};
+  const headers = input.request?.headers;
+  const meta = input.meta ?? {};
+  const { hints, openCode, codex, requestId } = signals(meta, input);
   return {
     verifiedClientId,
     client: identify(hints),

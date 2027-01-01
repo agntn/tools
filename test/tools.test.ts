@@ -62,6 +62,7 @@ import {
   callTool,
   createMcpServer,
   listTools,
+  resolveMcpContext,
   type McpHost,
   type McpServerOptions,
 } from "../src/mcp.ts";
@@ -847,6 +848,31 @@ function peeked(): McpHost | undefined {
 }
 
 describe("host context over MCP", () => {
+  it.each([
+    ["openai-mcp", `wfr_${"a".repeat(32)}`, "dots"],
+    ["openai-mcp (Codex)", "12345678-1234-1234-1234-123456789abc", "chatgpt"],
+  ])("recognizes %s with %s through the SDK envelope", async (name, id, product) => {
+    const handler = createMcpHandler(() =>
+      createMcpServer({ name: "demo", version: "1" }, [peek], { extensions: [] }),
+    );
+    const client = new Client(
+      { name, version: "1" },
+      { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+    );
+    open.push(handler, client);
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
+        fetch: async (input, init) => await handler.fetch(new Request(input, init)),
+        requestInit: { headers: { "user-agent": "openai-mcp/1" } },
+      }),
+    );
+    const meta = { "openai/request_id": id };
+    await client.callTool({ name: "demo_peek", arguments: {}, _meta: meta });
+    const host = peeked();
+    expect(host?.meta).toEqual(meta);
+    expect(resolveMcpContext(host).client).toBe(product);
+  });
+
   it("hands the HTTP request and the call's _meta to a tool behind createMcpServer", async () => {
     const handler = createMcpHandler(() =>
       createMcpServer({ name: "demo", version: "0.0.0" }, [peek]),

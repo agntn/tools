@@ -19,6 +19,12 @@ describe("resolveMcpContext", () => {
     });
   });
 
+  it("counts the ID without its padding", () => {
+    const value = "a".repeat(512);
+    const meta = { "openai/session": ` ${value} ` };
+    expect(resolveMcpContext({ mcp: true, meta }).conversationId?.value).toBe(value);
+  });
+
   it("reads nested Codex metadata over stdio", () => {
     const meta = {
       "x-codex-turn-metadata": { thread_id: " thread-7 " },

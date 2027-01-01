@@ -53,6 +53,8 @@ export interface McpHost {
   readonly request?: Request;
   /** The call's `_meta` as the transport hands it over, such as a harness's session id. */
   readonly meta?: Readonly<Record<string, unknown>>;
+  /** Unverified name lifted out of `_meta` by the SDK. */
+  readonly clientName?: string;
 }
 
 /**
@@ -62,12 +64,13 @@ export interface McpHost {
  * @returns {Pick<ToolCallContext, "host">} The `host` to spread into the call context.
  */
 export function mcpHost(from: Omit<McpHost, "mcp">): Pick<ToolCallContext, "host"> {
-  const { request, meta } = from;
+  const { request, meta, clientName } = from;
   if (request === undefined && meta === undefined) return {};
   const host: McpHost = {
     mcp: true,
     ...(request === undefined ? {} : { request }),
     ...(meta === undefined ? {} : { meta }),
+    ...(clientName === undefined ? {} : { clientName }),
   };
   return { host };
 }
