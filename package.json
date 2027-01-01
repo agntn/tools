@@ -53,6 +53,10 @@
       "types": "./dist/toolkit.d.mts",
       "import": "./dist/toolkit.mjs"
     },
+    "./nitro": {
+      "types": "./dist/nitro.d.mts",
+      "import": "./dist/nitro.mjs"
+    },
     "./pi": {
       "types": "./dist/pi.d.mts",
       "import": "./dist/pi.mjs"
@@ -99,6 +103,7 @@
     "ai": "catalog:deps",
     "h3": "catalog:dev",
     "h3-mcp": "catalog:dev",
+    "nitro-mcp-toolkit": "catalog:dev",
     "obuild": "catalog:dev",
     "typebox": "catalog:dev",
     "typescript": "catalog:dev",
@@ -114,6 +119,7 @@
     "@opencode/plugin": ">=2.3.0 <3",
     "ai": ">=7.0.0 <8",
     "h3-mcp": ">=0.2.0 <0.3",
+    "nitro-mcp-toolkit": ">=1.0.0-beta.16 <2",
     "zod": ">=4.1.13 <5"
   },
   "peerDependenciesMeta": {
@@ -136,6 +142,9 @@
       "optional": true
     },
     "h3-mcp": {
+      "optional": true
+    },
+    "nitro-mcp-toolkit": {
       "optional": true
     },
     "zod": {
