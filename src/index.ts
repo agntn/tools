@@ -29,11 +29,18 @@ import { Value } from "typebox/value";
 
 import { sanitizeLine } from "./escapes.ts";
 import { problemText, ToolInputError, type InputIssue } from "./failures.ts";
+import type { ToolRequirements } from "./requirements.ts";
 
 export { causeText } from "./causes.ts";
 export { sanitizeLine, sanitizeText } from "./escapes.ts";
 export { ToolInputError, type InputIssue } from "./failures.ts";
 export { lazy } from "./lazy.ts";
+export {
+  selectTools,
+  type ToolHost,
+  type ToolRequirements,
+  type ToolExclusion,
+} from "./requirements.ts";
 
 /** Content block understood by MCP, Pi and OMP alike. */
 export type ToolContent =
@@ -177,6 +184,8 @@ export interface ToolDefinition<
   readonly idempotent?: boolean;
   /** The call reaches outside the local machine. */
   readonly openWorld?: boolean;
+  /** Checked by `selectTools` before registration, not by the executor. */
+  readonly requirements?: ToolRequirements;
   readonly input: Input;
   /** Command line shape for `@agntn/tools/cli`. No other surface reads it. */
   readonly cli?: ToolCliHints;
