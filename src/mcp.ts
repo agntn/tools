@@ -59,6 +59,8 @@ type ServerFor<Options> = Options extends { readonly extensions: readonly SdkExt
     ? Server
     : Server | McpServer;
 
+export { resolveMcpContext, type McpClientContext, type McpHint } from "./mcp-context.ts";
+
 export {
   callTool,
   errorResult,
