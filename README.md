@@ -90,7 +90,7 @@ The typo never reached `execute`. The model gets told what it did wrong and what
 | -------- | ---------------------------------------------------- | --------------------------------- |
 | MCP      | `createMcpServer` from `@agntn/tools/mcp`            | `@modelcontextprotocol/server`    |
 | H3       | `toH3Tools` from `@agntn/tools/h3`                   | `h3-mcp`                          |
-| Docus    | `toToolkitTools` from `@agntn/tools/toolkit`         | `zod`, beside Toolkit 0.x         |
+| Docus    | `toToolkitTools` from `@agntn/tools/toolkit`         | `zod`, `@nuxtjs/mcp-toolkit@0.x`  |
 | Nitro    | `toNitroTools` from `@agntn/tools/nitro`             | `nitro-mcp-toolkit` (Toolkit 1.x) |
 | Pi       | `registerPiTools` from `@agntn/tools/pi`             | `@earendil-works/pi-coding-agent` |
 | OMP      | `registerOmpTools` from `@agntn/tools/omp`           | `@oh-my-pi/pi-coding-agent`       |
