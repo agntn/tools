@@ -35,6 +35,7 @@ interface Checkpoint {
   readonly mode: EventMode;
   readonly cursor: string | null;
   readonly eventId?: string;
+  readonly context?: string;
 }
 
 function isMode(value: unknown): value is EventMode {
@@ -74,6 +75,58 @@ function restore(ctx: EventContext, key: string) {
   return saved;
 }
 
+function pendingContext(ctx: EventContext, key: string) {
+  const branch = ctx.sessionManager.getBranch();
+  const receipt = branch.findLast(
+    (entry) => entry.type === "custom_message" && entry.customType === key,
+  );
+  const pending: string[] = [];
+  let last: string | undefined;
+  for (const entry of branch) {
+    if (entry.id === receipt?.details) {
+      pending.length = 0;
+      last = undefined;
+    } else if (entry.type === "custom" && entry.customType === key) {
+      const data = parseEntry(entry.data);
+      if (typeof data === "object" && typeof data.context === "string") {
+        pending.push(data.context);
+        last = entry.id;
+      }
+    }
+  }
+  if (!last) return undefined;
+  return {
+    message: {
+      customType: key,
+      content: pending.join("\n"),
+      display: false as const,
+      details: last,
+    },
+  };
+}
+
+async function acquire(
+  factory: EventClientOptions["transport"],
+  request: { readonly id: string; readonly signal: AbortSignal },
+) {
+  const { signal, id } = request;
+  const stopped = Promise.withResolvers<never>();
+  const stop = () => stopped.reject(signal.reason);
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    const pending = Promise.resolve(factory(id, signal));
+    try {
+      return await Promise.race([pending, stopped.promise]);
+    } catch (error) {
+      if (signal.aborted)
+        void pending.then((connection) => connection.close()).catch(() => undefined);
+      throw error;
+    }
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 async function open(
   transport: EventClientOptions["transport"],
   request: { readonly id: string; readonly signal: AbortSignal },
@@ -89,7 +142,7 @@ async function open(
     },
   );
   try {
-    const connection = await transport(request.id, request.signal);
+    const connection = await acquire(transport, request);
     if (request.signal.aborted) {
       await connection.close();
       request.signal.throwIfAborted();
@@ -105,23 +158,33 @@ async function open(
 interface Listener {
   readonly ctx: EventContext;
   readonly signal: AbortSignal;
-  readonly read: () => Promise<void>;
+  readonly read: (ready: () => void) => Promise<void>;
 }
 
 async function listen({ ctx, signal, read }: Listener) {
   let wait = 1000;
+  const ready = () => {
+    wait = 1000;
+  };
   while (!signal.aborted) {
+    let reason = "MCP event stream closed.";
     try {
-      await read();
+      await read(ready);
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof EventsUnavailableError) {
         ctx.ui.notify(error.message, "warning");
         return;
       }
+      reason = "Could not open or read the MCP event stream.";
     }
     if (signal.aborted) return;
-    if (wait === 1000) ctx.ui.notify("Lost the MCP event stream. Reconnecting...", "warning");
+    if (wait === 1000) ctx.ui.notify(`${reason} Reconnecting...`, "warning");
+    if (wait === 30_000)
+      ctx.ui.notify(
+        "MCP events still unavailable. Check the server and your credentials. Retrying in 30 seconds.",
+        "warning",
+      );
     await delay(wait, undefined, { signal, ref: false }).catch((error: unknown) => {
       if (!signal.aborted) throw error;
     });
@@ -152,17 +215,28 @@ function sessions(host: EventHost, options: EventClientOptions) {
     const controller = new AbortController();
     const { signal } = controller;
     let cursor = saved.checkpoint.cursor;
-    const active = () => !signal.aborted && session === ctx.sessionManager.getSessionId();
-    function save(next: string | null, eventId?: string) {
-      if (!active() || (eventId === undefined && cursor === next)) return;
-      const entry = { id, mode, cursor: next };
-      host.appendEntry(key, eventId === undefined ? entry : { ...entry, eventId });
+    let anchor = ctx.sessionManager.getLeafId();
+    function active() {
+      if (signal.aborted || session !== ctx.sessionManager.getSessionId()) return false;
+      const leaf = ctx.sessionManager.getLeafId();
+      if (anchor === leaf) return true;
+      if (!ctx.sessionManager.getBranch().some((entry) => entry.id === anchor)) return false;
+      anchor = leaf;
+      return true;
+    }
+    function save(
+      next: string | null,
+      event?: { readonly eventId: string; readonly context?: string },
+    ) {
+      if (!active() || (!event && cursor === next)) return;
+      host.appendEntry(key, { id, mode, cursor: next, ...event });
+      anchor = ctx.sessionManager.getLeafId();
       cursor = next;
     }
     const done = listen({
       ctx,
       signal,
-      async read() {
+      async read(ready) {
         const source = options.resolve(id);
         if (!source)
           throw new EventsUnavailableError("Unknown MCP watch. Check the subscription ID.");
@@ -171,16 +245,19 @@ function sessions(host: EventHost, options: EventClientOptions) {
           signal,
           cursor,
           connect: () => open(options.transport, { id, signal }),
-          onReady: save,
+          onReady(next) {
+            ready();
+            save(next);
+          },
           onGap() {
             if (active()) ctx.ui.notify("Some MCP events are missing from the replay.", "warning");
           },
           onEvent(event, next) {
             if (!active()) return;
             if (saved.seen.has(event.id)) return save(next);
-            deliverEvent(host, { ctx, mode, name: source.name, data: event.data });
+            const context = deliverEvent(host, { ctx, mode, name: source.name, data: event.data });
+            save(next, { eventId: event.id, context });
             saved.seen.add(event.id);
-            save(next, event.id);
           },
         });
       },
@@ -191,6 +268,7 @@ function sessions(host: EventHost, options: EventClientOptions) {
       change(next) {
         if (next === mode) return;
         host.appendEntry(key, { id, mode: next, cursor });
+        anchor = ctx.sessionManager.getLeafId();
         mode = next;
       },
       stop() {
@@ -218,6 +296,7 @@ function sessions(host: EventHost, options: EventClientOptions) {
     for (const saved of restore(ctx, key).values()) start(ctx, saved);
   }
 
+  host.on("before_agent_start", (_, ctx) => current && pendingContext(ctx, key));
   host.on("session_start", resume);
   host.on("session_tree", resume);
   host.on("session_shutdown", shutdown);

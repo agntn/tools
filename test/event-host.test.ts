@@ -34,7 +34,7 @@ function session(idle: boolean) {
     hasUI: true,
     isIdle: () => idle,
     ui: { notify: vi.fn() },
-    sessionManager: { getSessionId: () => "current", getBranch: () => [] },
+    sessionManager: { getSessionId: () => "current", getLeafId: () => null, getBranch: () => [] },
   } satisfies EventContext;
   return { host, ctx };
 }
@@ -71,11 +71,9 @@ describe.each([{ idle: true }, { idle: false }])("delivery with idle=$idle", ({ 
 
   it("holds context for the next prompt without steering or waking the agent", () => {
     const { host, ctx } = session(idle);
-    deliverEvent(host, { ctx, mode: "context", ...event });
-    expect(host.sendMessage).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ customType: "mcp-event", display: false }),
-      { deliverAs: "nextTurn", triggerTurn: false },
-    );
+    const pending = deliverEvent(host, { ctx, mode: "context", ...event });
+    expect(pending).toContain("untrusted external data");
+    expect(host.sendMessage).not.toHaveBeenCalled();
   });
 
   it("requests a turn with follow-up delivery if busy, never a user prompt", () => {

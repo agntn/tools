@@ -1,7 +1,7 @@
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { EventContext, OmpEventHost } from "../src/event-host.ts";
+import type { EventContext, OmpEventHost, TurnContext } from "../src/event-host.ts";
 import { createEventExtensions, defineEvent } from "../src/events.ts";
 import { registerOmpEvents, registerPiEvents } from "../src/events-client.ts";
 import { Type } from "../src/index.ts";
@@ -60,16 +60,24 @@ function forum() {
 }
 
 function session() {
-  const handlers = new Map<string, (event: unknown, ctx: EventContext) => void | Promise<void>>();
-  const branch: { type: string; customType: string; data: unknown }[] = [];
+  type Handler = (event: unknown, ctx: EventContext) => void | Promise<void> | TurnContext;
+  const handlers = new Map<string, Handler>();
+  const branch: {
+    id: string;
+    type: string;
+    customType: string;
+    data?: unknown;
+    details?: unknown;
+  }[] = [];
+  let seq = 0;
   const notify = vi.fn<(text: string) => void>();
   const sendMessage = vi.fn();
   const host: OmpEventHost = {
-    on(name: string, handler: (event: unknown, ctx: EventContext) => void | Promise<void>) {
+    on(name: string, handler: Handler) {
       handlers.set(name, handler);
     },
     appendEntry(customType, data) {
-      branch.push({ type: "custom", customType, data });
+      branch.push({ id: String(++seq), type: "custom", customType, data });
     },
     sendMessage,
   };
@@ -78,7 +86,11 @@ function session() {
     hasUI: true,
     isIdle: () => true,
     ui: { notify },
-    sessionManager: { getBranch: () => branch, getSessionId: () => "here" },
+    sessionManager: {
+      getBranch: () => branch,
+      getLeafId: () => branch.at(-1)?.id ?? null,
+      getSessionId: () => "here",
+    },
   };
   return {
     host,
@@ -88,7 +100,12 @@ function session() {
     async emit(name: string, overrides: Partial<EventContext> = {}) {
       const handler = handlers.get(name);
       if (!handler) throw new Error(`Missing ${name}`);
-      await handler({}, { ...ctx, ...overrides });
+      const result = await handler({}, { ...ctx, ...overrides });
+      if (result) {
+        branch.push({ id: String(++seq), type: "custom_message", ...result.message });
+        return result.message.content;
+      }
+      return undefined;
     },
     urls: () => notify.mock.calls.map(([text]) => text).filter((text) => text.includes("/issues/")),
   };
@@ -115,10 +132,9 @@ describe.each([
     await s.emit("session_start");
     watches.subscribe("42");
     await opening.promise;
-    const cancelled = watches.unsubscribe("42");
+    await watches.unsubscribe("42");
     opened.resolve(reader);
-    await cancelled;
-    expect(closed).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
     expect(s.notify).not.toHaveBeenCalled();
   });
 
@@ -138,7 +154,9 @@ describe.each([
         return order.length === 1 ? pending.promise : f.options.transport();
       },
     });
-    onTestFinished(() => s.emit("session_shutdown"));
+    onTestFinished(async () => {
+      await s.emit("session_shutdown");
+    });
     await s.emit("session_start");
     watches.subscribe("42");
     await vi.waitFor(() => expect(order).toEqual(["open"]));
@@ -149,13 +167,41 @@ describe.each([
     expect(order).toEqual(["open", "closed", "open"]);
   });
 
+  it("stops delivery as soon as the leaf moves, even before the tree hook runs", async ({
+    onTestFinished,
+  }) => {
+    const s = session();
+    const f = forum();
+    const watches = register(s.host, f.options);
+    onTestFinished(async () => {
+      await s.emit("session_shutdown");
+    });
+    await s.emit("session_start");
+    watches.subscribe("42");
+    await vi.waitFor(() => expect(f.cursors).toContain("0"));
+    s.host.appendEntry("other-extension", {});
+    f.comments.push("here");
+    await vi.waitFor(() => expect(s.urls()[0]).toContain("#here"));
+    const original = s.branch.splice(0);
+    s.host.appendEntry("other-branch", {});
+    f.comments.push("elsewhere");
+    await vi.waitFor(() => expect(f.cursors).toContain("2"));
+    expect(s.urls()).toHaveLength(1);
+    expect(s.branch).toHaveLength(1);
+    s.branch.splice(0, 1, ...original);
+    await s.emit("session_tree");
+    await vi.waitFor(() => expect(s.urls()[1]).toContain("#elsewhere"));
+  });
+
   it("lets a user retry after a refusal without forgetting the cursor", async ({
     onTestFinished,
   }) => {
     const s = session();
     const f = forum();
     const watches = register(s.host, f.options);
-    onTestFinished(() => s.emit("session_shutdown"));
+    onTestFinished(async () => {
+      await s.emit("session_shutdown");
+    });
     await s.emit("session_start");
     watches.subscribe("42");
     await vi.waitFor(() => expect(f.cursors).toContain("0"));
@@ -176,7 +222,9 @@ describe.each([
     const s = session();
     const f = forum();
     const watches = register(s.host, f.options);
-    onTestFinished(() => s.emit("session_shutdown"));
+    onTestFinished(async () => {
+      await s.emit("session_shutdown");
+    });
     await s.emit("session_start");
     watches.subscribe("42");
     await vi.waitFor(() => expect(f.cursors).toContain("0"));
@@ -184,7 +232,11 @@ describe.each([
     expect(f.servers).toHaveLength(1);
     const switchBranch = register === registerOmpEvents ? "session_switch" : "session_tree";
     await s.emit(switchBranch, {
-      sessionManager: { getBranch: () => [], getSessionId: () => "elsewhere" },
+      sessionManager: {
+        getBranch: () => [],
+        getLeafId: () => null,
+        getSessionId: () => "elsewhere",
+      },
     });
     expect(f.servers).toHaveLength(1);
     await s.emit(switchBranch, { isIdle: () => false });
@@ -198,7 +250,9 @@ describe.each([
     const s = session();
     const f = forum();
     const watches = register(s.host, f.options);
-    onTestFinished(() => s.emit("session_shutdown"));
+    onTestFinished(async () => {
+      await s.emit("session_shutdown");
+    });
     await s.emit("session_start");
     watches.subscribe("42");
     await vi.waitFor(() => expect(f.cursors).toContain("0"));
@@ -231,18 +285,28 @@ describe.each([
     const s = session();
     const f = forum();
     const watches = register(s.host, f.options);
-    onTestFinished(() => s.emit("session_shutdown"));
+    onTestFinished(async () => {
+      await s.emit("session_shutdown");
+    });
     await s.emit("session_start");
     watches.subscribe("42", "context");
     await vi.waitFor(() => expect(f.cursors).toContain("0"));
     await f.servers[0]?.close();
     f.comments.push("offline");
-    await vi.waitFor(() => expect(s.sendMessage).toHaveBeenCalledOnce(), { timeout: 3000 });
-    expect(s.sendMessage.mock.calls[0]?.[1]).toMatchObject({
-      deliverAs: "nextTurn",
-      triggerTurn: false,
+    await vi.waitFor(() => expect(JSON.stringify(s.branch)).toContain("#offline"), {
+      timeout: 3000,
     });
+    expect(s.sendMessage).not.toHaveBeenCalled();
     expect(f.servers).toHaveLength(2);
+    await s.emit("session_shutdown");
+    const saved = s.branch.splice(0);
+    await s.emit("session_start");
+    expect(await s.emit("before_agent_start")).toBeUndefined();
+    s.branch.push(...saved);
+    await s.emit("session_tree");
+    expect(await s.emit("before_agent_start")).toContain("#offline");
+    await s.emit("session_tree");
+    expect(await s.emit("before_agent_start")).toBeUndefined();
   });
 
   it("never restores a wake subscription for a one-shot run", async () => {

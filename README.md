@@ -137,7 +137,9 @@ pi.registerCommand("unfollow", { handler: async (id) => comments.unsubscribe(id)
 
 Use `registerOmpEvents` in OMP. Both need `@modelcontextprotocol/client` 2.6 or newer in the 2.x series. `/follow 42` notifies you by default. Pass `"context"` as the second argument to `subscribe` for the next turn, or `"wake"` to start a turn or queue a follow-up if the agent is busy.
 
-Use a public ID, unique within the namespace. The session branch remembers it, the delivery mode, the cursor and the IDs already seen. On resume, `resolve` turns the ID back into a subscription. Keep credentials in `transport`, which opens a fresh connection per watch and reconnect.
+Use a public ID, unique within the namespace. The session branch remembers it, the delivery mode, the cursor and the IDs already seen. With `context`, it also saves the event for your next turn, even if you quit Pi or OMP first.
+
+On resume, `resolve` turns the ID back into a subscription. Keep credentials in `transport`, which opens a fresh connection per watch and reconnect.
 
 ## 🚫 What this does not do
 
