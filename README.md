@@ -86,7 +86,11 @@ The typo never reached `execute`. The model gets told what it did wrong and what
 
 HTTP 200 is a poor witness. The next SSE frame can still be a JSON-RPC error. Pass `traffic: { observe: console.log }` in the third argument to `createMcpServer` to see requests, replies, notifications, cancellations and disconnects on HTTP or stdio. Leave it out to record nothing.
 
-For history, import `createMcpTrafficHistory` from `@agntn/tools/mcp`. Give `const history = createMcpTrafficHistory(database, scope)` a D1 client from `@agntn/databases` and a scope from your authentication layer. Pass `{ traffic: history }`, then `await history.flush()` before reading `await history.list()` or shutting down.
+The observer sees what reaches the server. The SDK handles `subscriptions/listen` itself in `createMcpHandler` and `serveStdio`, outside that view. On `WebStandardStreamableHTTPServerTransport`, cancelling an SSE response reports `disconnect` for its requests. The transport can still serve another request.
+
+For history, import `createMcpTrafficHistory` from `@agntn/tools/mcp`. Give `const history = createMcpTrafficHistory(database, scope)` a D1 client from `@agntn/databases` and a scope from your authentication layer. Pass `{ traffic: history }` and call `await history.flush()` before reading `await history.list()`.
+
+On shutdown, stop accepting work and `await server.close()` first. That writes one last frame. Then `await history.flush()` before closing storage or exiting.
 
 Each connection gets a fresh ID. Request numbers are local aliases, so a client can't slip a private URL into the log as a string ID. No headers, arguments, results or error messages go into history.
 

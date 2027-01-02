@@ -1,4 +1,7 @@
-import type { Transport } from "@modelcontextprotocol/server";
+import {
+  WebStandardStreamableHTTPServerTransport,
+  type Transport,
+} from "@modelcontextprotocol/server";
 
 type Direction = "in" | "out";
 type Id = string | number;
@@ -24,6 +27,7 @@ type Frame =
 /** A result is a protocol reply, not proof that a tool succeeded or the peer received it. */
 export type McpTraffic = { readonly connection: string; readonly time: number } & (
   | { readonly kind: "close" }
+  | ({ readonly kind: "disconnect" } & Exchange)
   | (Frame & { readonly direction: Direction })
 );
 
@@ -39,11 +43,27 @@ function methodName(value: string) {
 
 function exchanges() {
   const pending = { in: new Map<Id, Exchange>(), out: new Map<Id, Exchange>() };
+  const cancelled = { in: new Map<Id, Exchange>(), out: new Map<Id, Exchange>() };
   let sequence = 0;
   function take(direction: Direction, id: unknown) {
     if (typeof id !== "number" && typeof id !== "string") return undefined;
-    const pair = pending[direction].get(id);
+    const pair = pending[direction].get(id) ?? cancelled[direction].get(id);
     pending[direction].delete(id);
+    cancelled[direction].delete(id);
+    return pair;
+  }
+  /* A reply can cross a cancellation on the wire. Most cancelled requests never get one. */
+  function cancel(direction: Direction, id: unknown) {
+    if (typeof id !== "number" && typeof id !== "string") return undefined;
+    const pair = take(direction, id);
+    if (pair) {
+      const recent = cancelled[direction];
+      recent.set(id, pair);
+      if (recent.size > 64) {
+        const first = recent.keys().next();
+        if (!first.done) recent.delete(first.value);
+      }
+    }
     return pair;
   }
   return (direction: Direction, message: Message): Frame => {
@@ -56,11 +76,12 @@ function exchanges() {
     const method = methodName(message.method);
     if (message.id !== undefined && message.id !== null) {
       const pair = { request: ++sequence, method };
+      cancelled[direction].delete(message.id);
       pending[direction].set(message.id, pair);
       return { kind: "request", ...pair };
     }
     if (method === "notifications/cancelled") {
-      return { kind: "cancel", ...take(direction, message.params?.requestId) };
+      return { kind: "cancel", ...cancel(direction, message.params?.requestId) };
     }
     return { kind: "notification", method };
   };
@@ -79,8 +100,14 @@ function observeConnection(options: McpTrafficOptions) {
   }
   return {
     message(direction: Direction, message: Message) {
+      if (closed) return undefined;
+      const event = frame(direction, message);
+      void emit({ connection, time: Date.now(), direction, ...event }).catch(() => undefined);
+      return event;
+    },
+    disconnect({ request, method }: Exchange) {
       if (!closed)
-        void emit({ connection, time: Date.now(), direction, ...frame(direction, message) }).catch(
+        void emit({ connection, time: Date.now(), kind: "disconnect", request, method }).catch(
           () => undefined,
         );
     },
@@ -105,10 +132,49 @@ export function watchTransport(
 ): (transport: Transport) => Promise<void> {
   return async (transport) => {
     const observer = observeConnection(options);
+    const streams = new WeakMap<Request, Exchange[]>();
+    let restoreHttp: (() => void) | undefined;
+    if (transport instanceof WebStandardStreamableHTTPServerTransport) {
+      const handle = transport.handleRequest.bind(transport);
+      restoreHttp = () => {
+        transport.handleRequest = handle;
+      };
+      transport.handleRequest = async (request, settings) => {
+        const response = await handle(request, settings);
+        const requests = streams.get(request);
+        if (
+          !requests ||
+          !response.body ||
+          !response.headers.get("content-type")?.startsWith("text/event-stream")
+        )
+          return response;
+        const reader = response.body.getReader();
+        const body = new ReadableStream<Uint8Array>(
+          {
+            async pull(controller) {
+              const chunk = await reader.read();
+              if (chunk.done) controller.close();
+              else controller.enqueue(chunk.value);
+            },
+            cancel(reason: unknown) {
+              for (const pair of requests) observer.disconnect(pair);
+              return reader.cancel(reason);
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(body, response);
+      };
+    }
     const send = transport.send.bind(transport);
     const { onmessage, onclose } = transport;
     transport.onmessage = (message, extra) => {
-      observer.message("in", message);
+      const event = observer.message("in", message);
+      if (restoreHttp && extra?.request && event?.kind === "request") {
+        const pairs = streams.get(extra.request);
+        if (pairs) pairs.push(event);
+        else streams.set(extra.request, [event]);
+      }
       onmessage?.call(transport, message, extra);
     };
     transport.send = (message, settings) => {
@@ -117,12 +183,14 @@ export function watchTransport(
     };
     transport.onclose = () => {
       observer.close();
+      restoreHttp?.();
       transport.send = send;
       onclose?.call(transport);
     };
     try {
       await connect(transport);
     } catch (error) {
+      restoreHttp?.();
       transport.send = send;
       transport.onmessage = onmessage;
       transport.onclose = onclose;

@@ -43,7 +43,7 @@ type SdkExtension = SdkOptions extends { extensions?: readonly (infer Extension)
 
 /** Tool options for {@link createMcpServer}. */
 export interface McpServerOptions extends McpToolOptions {
-  /** Observe protocol messages, even when the client never calls a tool. */
+  /** Observe server traffic. The SDK routes `subscriptions/listen` before connecting the server. */
   readonly traffic?: McpTrafficOptions;
   /** Asked before and after each call: a reason or a throw turns it away, `undefined` doesn't. */
   readonly refuse?: () => string | undefined | PromiseLike<string | undefined>;

@@ -181,6 +181,90 @@ it("reports a failed write on flush and keeps the following frames", async () =>
   expect(await history.list()).toMatchObject([{ kind: "close" }]);
 });
 
+it("pairs a late ping reply with its cancellation", async () => {
+  const events: McpTraffic[] = [];
+  const { server, post } = await stdio({
+    observe(event) {
+      events.push(event);
+    },
+  });
+  try {
+    const controller = new AbortController();
+    const ping = server.request({ method: "ping" }, { signal: controller.signal });
+    await setImmediate();
+    controller.abort();
+    await expect(ping).rejects.toThrow();
+    post({ id: 0, result: {} });
+    await setImmediate();
+    expect(events.slice(3)).toMatchObject([
+      { kind: "request", request: 2, method: "ping", direction: "out" },
+      { kind: "cancel", request: 2, direction: "out" },
+      { kind: "result", request: 2, method: "ping", direction: "in" },
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
+it("distinguishes a dropped SSE response from the end of its HTTP transport", async () => {
+  const events: McpTraffic[] = [];
+  const release = Promise.withResolvers<undefined>();
+  const server = createMcpServer(serverInfo, [echo], {
+    traffic: {
+      observe(event) {
+        events.push(event);
+      },
+    },
+    refuse: () => release.promise,
+  });
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: () => "demo",
+  });
+  await server.connect(transport);
+  function post(id: number, method: string) {
+    return transport.handleRequest(
+      new Request("https://example.org/mcp", {
+        method: "POST",
+        headers: {
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+          ...(id === 0 ? {} : { "mcp-session-id": "demo", "mcp-protocol-version": "2025-11-25" }),
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method,
+          params:
+            method === "initialize"
+              ? { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: serverInfo }
+              : { name: echo.name, arguments: { text: "hi" } },
+        }),
+      }),
+    );
+  }
+  try {
+    expect(await (await post(0, "initialize")).text()).toContain("serverInfo");
+    const first = await post(1, "tools/call");
+    await first.body?.cancel();
+    await setImmediate();
+    release.resolve(undefined);
+    await setImmediate();
+    expect(await (await post(2, "tools/list")).text()).toContain(echo.name);
+  } finally {
+    await server.close();
+  }
+  expect(events).toMatchObject([
+    { kind: "request", request: 1, method: "initialize" },
+    { kind: "result", request: 1 },
+    { kind: "request", request: 2 },
+    { kind: "disconnect", request: 2, method: "tools/call" },
+    { kind: "result", request: 2 },
+    { kind: "request", request: 3 },
+    { kind: "result", request: 3 },
+    { kind: "close" },
+  ]);
+});
+
 it("records cancellation and disconnect without inventing a reply", async () => {
   const events: McpTraffic[] = [];
   const { server, post } = await stdio({
