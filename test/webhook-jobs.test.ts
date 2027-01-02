@@ -3,6 +3,7 @@ import { mkdtempDisposable, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { setImmediate } from "node:timers/promises";
 
 import { createD1 } from "@agntn/databases/d1/binding";
 import { createMcpHandler } from "@modelcontextprotocol/server";
@@ -14,6 +15,7 @@ import { afterEach, assert, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 
 import { defineEvent } from "../src/events.ts";
+import type { Database } from "../src/events/job-store.ts";
 import { Type } from "../src/index.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { createWebhookJobs } from "../src/webhook-jobs.ts";
@@ -103,9 +105,9 @@ async function open(profile: "sdk" | "openai" = "sdk") {
       return { cursor: String(end), events, hasMore: end < comments.length };
     },
   });
-  function worker(connection: Pick<DatabaseSync, "prepare">) {
+  function worker(database: Readonly<Database>) {
     return createWebhookJobs({
-      database: sqlite(connection),
+      database,
       key,
       events: [source],
       intervalMs,
@@ -133,8 +135,7 @@ async function open(profile: "sdk" | "openai" = "sdk") {
   }
   async function rpc(principal: string, key?: string) {
     using connection = new DatabaseSync(file);
-    const jobs = worker(connection);
-    await jobs.migrate();
+    const jobs = worker(sqlite(connection));
     const handler = createMcpHandler(() =>
       createMcpServer(serverInfo, [echo], { extensions: jobs.extensions }),
     );
@@ -178,7 +179,7 @@ async function open(profile: "sdk" | "openai" = "sdk") {
   }
   async function processDue(limit = 1, signal = new AbortController().signal) {
     using connection = new DatabaseSync(file);
-    return await worker(connection).processDue({ limit, signal });
+    return await worker(sqlite(connection)).processDue({ limit, signal });
   }
   async function duringCheck(action: () => Promise<void>) {
     const started = Promise.withResolvers<void>();
@@ -210,6 +211,7 @@ async function open(profile: "sdk" | "openai" = "sdk") {
     challenges,
     statuses,
     file,
+    worker,
     processDue,
     duringCheck,
     bodies: () => posts.map(({ body }) => JSON.parse(body) as unknown),
@@ -227,6 +229,46 @@ function advance(ms: number) {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it("starts Cron and a subscription together before the first delivery", async () => {
+  await using host = await open();
+  await Promise.all([host.processDue(), host.subscribe()]);
+  host.comments.push("A");
+  advance(intervalMs);
+  expect(await host.processDue()).toBe(1);
+  expect(host.bodies()).toMatchObject([{ eventId: "comment-1" }]);
+});
+
+it("lets Cron start while another request's migration is stalled", async () => {
+  await using host = await open();
+  using db = new DatabaseSync(host.file);
+  const database = sqlite(db);
+  const stalled = Promise.withResolvers<never>();
+  vi.spyOn(database, "run").mockReturnValueOnce(stalled.promise);
+  const jobs = host.worker(database);
+  const first = jobs.migrate();
+  try {
+    const next = jobs.processDue({ limit: 1, signal: new AbortController().signal });
+    expect(await Promise.race([next, setImmediate()])).toBe(0);
+  } finally {
+    stalled.reject(new Error("Request cancelled"));
+    await expect(first).rejects.toThrow("Request cancelled");
+  }
+});
+
+it("retries a failed migration on the same worker", async () => {
+  await using host = await open();
+  using db = new DatabaseSync(host.file);
+  const jobs = host.worker(sqlite(db));
+  const run = () => jobs.processDue({ limit: 1, signal: new AbortController().signal });
+  db.exec("PRAGMA query_only = ON");
+  await expect(run()).rejects.toThrow(/readonly/i);
+  db.exec("PRAGMA query_only = OFF");
+  expect(await run()).toBe(0);
+  await jobs.migrate();
+  await host.subscribe();
+  expect(await run()).toBe(1);
 });
 
 it("keeps other packages' webhook tables and indexes intact in a shared database", async () => {

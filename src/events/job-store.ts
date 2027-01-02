@@ -114,9 +114,10 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
     return (await database.all(sql, params)).length !== 0;
   }
 
-  return {
-    async migrate() {
-      await database.run(`CREATE TABLE IF NOT EXISTS agntn_tools_webhook_jobs (
+  let ready = false;
+  async function migrate() {
+    if (ready) return;
+    await database.run(`CREATE TABLE IF NOT EXISTS agntn_tools_webhook_jobs (
         id TEXT PRIMARY KEY NOT NULL,
         subscription TEXT NOT NULL,
         checkpoint TEXT NOT NULL,
@@ -126,11 +127,16 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
         lease TEXT,
         lease_until INTEGER NOT NULL DEFAULT 0
       )`);
-      await database.run(`CREATE INDEX IF NOT EXISTS agntn_tools_webhook_due
+    await database.run(`CREATE INDEX IF NOT EXISTS agntn_tools_webhook_due
         ON agntn_tools_webhook_jobs (${eligibleAt}, id)`);
-    },
+    ready = true;
+  }
+
+  return {
+    migrate,
 
     async get(id: string): Promise<Job | undefined> {
+      await migrate();
       const [row] = await database.all<Row>(
         "SELECT subscription, checkpoint FROM agntn_tools_webhook_jobs WHERE id = ?",
         [id],
@@ -139,6 +145,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
     },
 
     async put(grant: Job["grant"], initial: Job | undefined) {
+      await migrate();
       const { id, expiresAt } = grant;
       const subscription = await seal(`subscription:${id}`, grant);
       if (initial) {
@@ -161,11 +168,13 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
       if (!renewed) throw new Error("Webhook subscription no longer exists");
     },
 
-    delete(id: string) {
+    async delete(id: string) {
+      await migrate();
       return matched("DELETE FROM agntn_tools_webhook_jobs WHERE id = ? RETURNING id", [id]);
     },
 
     async *listByName(name) {
+      await migrate();
       let after = "";
       for (;;) {
         const rows = await database.all<{ id: string; subscription: string }>(
@@ -182,6 +191,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
     },
 
     async due(limit: number): Promise<readonly string[]> {
+      await migrate();
       const rows = await database.all<{ id: string }>(
         `SELECT id FROM agntn_tools_webhook_jobs WHERE ${eligibleAt} <= ? ORDER BY ${eligibleAt}, id LIMIT ?`,
         [Date.now(), limit],
@@ -190,6 +200,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
     },
 
     async claim(id: string, leaseMs: number) {
+      await migrate();
       const lease = crypto.randomUUID();
       const now = Date.now();
       const [row] = await database.all<Row & { expires_at: number }>(
