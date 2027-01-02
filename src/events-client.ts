@@ -75,30 +75,35 @@ function restore(ctx: EventContext, key: string) {
   return saved;
 }
 
-function pendingContext(ctx: EventContext, key: string) {
+function* unreadEntries(ctx: EventContext, key: string) {
   const branch = ctx.sessionManager.getBranch();
   const receipt = branch.findLast(
     (entry) => entry.type === "custom_message" && entry.customType === key,
   );
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const entry = branch[i];
+    if (!entry || entry.id === receipt?.details) break;
+    if (entry.type === "custom" && entry.customType === key) yield entry;
+  }
+}
+
+function pendingContext(ctx: EventContext, key: string) {
   const pending: string[] = [];
+  const cancelled = new Set<string>();
   let last: string | undefined;
-  for (const entry of branch) {
-    if (entry.id === receipt?.details) {
-      pending.length = 0;
-      last = undefined;
-    } else if (entry.type === "custom" && entry.customType === key) {
-      const data = parseEntry(entry.data);
-      if (typeof data === "object" && typeof data.context === "string") {
-        pending.push(data.context);
-        last = entry.id;
-      }
+  for (const entry of unreadEntries(ctx, key)) {
+    const data = parseEntry(entry.data);
+    if (typeof data === "string") cancelled.add(data);
+    else if (data && typeof data.context === "string" && !cancelled.has(data.id)) {
+      pending.push(data.context);
+      last ??= entry.id;
     }
   }
   if (!last) return undefined;
   return {
     message: {
       customType: key,
-      content: pending.join("\n"),
+      content: pending.reverse().join("\n"),
       display: false as const,
       details: last,
     },
@@ -162,9 +167,9 @@ interface Listener {
 }
 
 async function listen({ ctx, signal, read }: Listener) {
-  let wait = 1000;
+  let attempt = 0;
   const ready = () => {
-    wait = 1000;
+    attempt = 0;
   };
   while (!signal.aborted) {
     let reason = "MCP event stream closed.";
@@ -179,16 +184,17 @@ async function listen({ ctx, signal, read }: Listener) {
       reason = "Could not open or read the MCP event stream.";
     }
     if (signal.aborted) return;
-    if (wait === 1000) ctx.ui.notify(`${reason} Reconnecting...`, "warning");
-    if (wait === 30_000)
+    if (attempt === 0) ctx.ui.notify(`${reason} Reconnecting...`, "warning");
+    if (attempt === 5)
       ctx.ui.notify(
         "MCP events still unavailable. Check the server and your credentials. Retrying in 30 seconds.",
         "warning",
       );
+    const wait = attempt < 5 ? 1000 * 2 ** attempt : 30_000;
+    attempt++;
     await delay(wait, undefined, { signal, ref: false }).catch((error: unknown) => {
       if (!signal.aborted) throw error;
     });
-    wait = Math.min(wait * 2, 30_000);
   }
 }
 

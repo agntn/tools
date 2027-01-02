@@ -309,6 +309,37 @@ describe.each([
     expect(await s.emit("before_agent_start")).toBeUndefined();
   });
 
+  it("drops only the cancelled watch's pending context, even after following it again", async ({
+    onTestFinished,
+  }) => {
+    const s = session();
+    const f = forum();
+    const watches = register(s.host, f.options);
+    onTestFinished(async () => {
+      await s.emit("session_shutdown");
+    });
+    await s.emit("session_start");
+    watches.subscribe("42", "context");
+    watches.subscribe("43", "context");
+    await vi.waitFor(() => {
+      const entries = s.branch.map((entry) => entry.data);
+      for (const id of ["42", "43"]) {
+        expect(entries).toContainEqual(expect.objectContaining({ id, cursor: "0" }));
+      }
+    });
+    f.comments.push("first", "second");
+    await vi.waitFor(() => {
+      expect(JSON.stringify(s.branch)).toContain("42#second");
+      expect(JSON.stringify(s.branch)).toContain("43#second");
+    });
+    await watches.unsubscribe("42");
+    watches.subscribe("42", "context");
+    const prompt = await s.emit("before_agent_start");
+    expect(prompt).not.toContain("42#");
+    expect(prompt).toMatch(/43#first.*43#second/s);
+    expect(await s.emit("before_agent_start")).toBeUndefined();
+  });
+
   it("never restores a wake subscription for a one-shot run", async () => {
     const s = session();
     const f = forum();
