@@ -62,7 +62,7 @@ function sqlite(connection: Pick<DatabaseSync, "prepare">) {
   return createD1(binding);
 }
 
-async function open() {
+async function open(profile: "sdk" | "openai" = "sdk") {
   vi.useFakeTimers({ toFake: ["Date"] });
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
     "encrypt",
@@ -76,6 +76,7 @@ async function open() {
   const challenges: WebhookSendRequest[] = [];
   const statuses = new Map<string, number>();
   let pause: (() => Promise<void>) | undefined;
+  const access = { forbidden: false };
   const source = defineEvent({
     name: target.name,
     description: "New comments on an issue.",
@@ -84,6 +85,7 @@ async function open() {
     history: "replayable",
     async check({ issue }, { principal, cursor, maxEvents }) {
       checks.push(cursor);
+      if (access.forbidden) return { forbidden: true };
       const start = cursor === null ? comments.length : Number(cursor);
       const page = comments.slice(start, start + Math.min(maxEvents, 3));
       const events = page.map((text, index) => ({
@@ -105,6 +107,7 @@ async function open() {
       leaseMs,
       getPrincipal: ({ http }) => http?.authInfo?.clientId ?? null,
       webhook: {
+        profile,
         ttlMs: 60_000,
         sender(post) {
           const body = JSON.parse(post.body) as { type?: string; eventId: string };
@@ -113,7 +116,10 @@ async function open() {
             return Promise.resolve({ status: 200, body: post.body });
           }
           posts.push(post);
-          return Promise.resolve({ status: statuses.get(body.eventId) ?? 200, body: "" });
+          return Promise.resolve({
+            status: statuses.get(body.type ?? body.eventId) ?? 200,
+            body: "",
+          });
         },
       },
     });
@@ -186,6 +192,7 @@ async function open() {
   }
   return {
     comments,
+    access,
     checks,
     posts,
     challenges,
@@ -208,6 +215,31 @@ function advance(ms: number) {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it("keeps other packages' webhook tables and indexes intact in a shared database", async () => {
+  await using host = await open();
+  using db = new DatabaseSync(host.file);
+  db.exec(`CREATE TABLE agntn_webhook_jobs (message TEXT);
+    CREATE INDEX agntn_webhook_due ON agntn_webhook_jobs (message);
+    INSERT INTO agntn_webhook_jobs VALUES ('another package')`);
+  await host.subscribe();
+  host.comments.push("A");
+  expect(await host.processDue()).toBe(1);
+  expect(host.bodies()).toMatchObject([{ eventId: "comment-1" }]);
+  expect(db.prepare("SELECT message FROM agntn_webhook_jobs").all()).toEqual([
+    { message: "another package" },
+  ]);
+  expect(
+    db
+      .prepare(
+        "SELECT name, tbl_name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'agntn%webhook_due' ORDER BY name",
+      )
+      .all(),
+  ).toEqual([
+    { name: "agntn_tools_webhook_due", tbl_name: "agntn_tools_webhook_jobs" },
+    { name: "agntn_webhook_due", tbl_name: "agntn_webhook_jobs" },
+  ]);
 });
 
 it("delivers only changes since the SDK handshake from a fresh SQLite connection", async () => {
@@ -375,6 +407,51 @@ it.for([410, 413])("consumes only the refused event on HTTP %i", async (status) 
     { eventId: "comment-2" },
     { eventId: "comment-3" },
   ]);
+});
+
+it("retries the signed SDK termination after restart without checking the source again", async () => {
+  await using host = await open();
+  await host.subscribe();
+  host.access.forbidden = true;
+  host.statuses.set("terminated", 503);
+  await host.processDue();
+  expect(host.bodies()).toMatchObject([{ type: "terminated", error: { code: -32024 } }]);
+  host.statuses.clear();
+  advance(retryMs);
+  await host.processDue();
+  const [first, retry] = host.posts;
+  assert(first && retry);
+  expect(retry.body).toBe(first.body);
+  expect(retry.headers["webhook-id"]).toBe(first.headers["webhook-id"]);
+  expect(retry.headers["webhook-signature"]).toBe(signature(retry, original));
+  advance(intervalMs);
+  expect(await host.processDue()).toBe(0);
+  expect(host.checks).toEqual([null, "0"]);
+});
+
+it("ends a forbidden OpenAI subscription without sending a control", async () => {
+  await using host = await open("openai");
+  await host.subscribe();
+  host.access.forbidden = true;
+  await host.processDue();
+  advance(retryMs);
+  expect(await host.processDue()).toBe(0);
+  expect(host.posts).toEqual([]);
+});
+
+it("skips a body over 256 KiB without stranding later deliveries behind it", async () => {
+  await using host = await open();
+  await host.subscribe();
+  host.comments.push("é".repeat(131_072), "B");
+  host.statuses.set("comment-2", 503);
+  await host.processDue();
+  host.statuses.clear();
+  advance(retryMs);
+  await host.processDue();
+  advance(intervalMs);
+  await host.processDue();
+  expect(host.checks).toEqual([null, "0", "2"]);
+  expect(host.bodies()).toMatchObject([{ eventId: "comment-2" }, { eventId: "comment-2" }]);
 });
 
 it("reads at most one page per subscription even with spare capacity", async () => {

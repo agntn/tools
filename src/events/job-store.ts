@@ -10,7 +10,8 @@ export interface Job {
   };
   readonly cursor: string | null;
   readonly pending?: {
-    readonly cursor: string;
+    /** A terminal control has no next page. */
+    readonly cursor: string | null;
     readonly delay: number;
     readonly messages: readonly { readonly body: string; readonly webhookId: string }[];
   };
@@ -95,7 +96,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
 
   return {
     async migrate() {
-      await database.run(`CREATE TABLE IF NOT EXISTS agntn_webhook_jobs (
+      await database.run(`CREATE TABLE IF NOT EXISTS agntn_tools_webhook_jobs (
         id TEXT PRIMARY KEY NOT NULL,
         subscription TEXT NOT NULL,
         checkpoint TEXT NOT NULL,
@@ -104,13 +105,13 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
         lease TEXT,
         lease_until INTEGER NOT NULL DEFAULT 0
       )`);
-      await database.run(`CREATE INDEX IF NOT EXISTS agntn_webhook_due
-        ON agntn_webhook_jobs (${eligibleAt}, id)`);
+      await database.run(`CREATE INDEX IF NOT EXISTS agntn_tools_webhook_due
+        ON agntn_tools_webhook_jobs (${eligibleAt}, id)`);
     },
 
     async get(id: string): Promise<Job | undefined> {
       const [row] = await database.all<Row>(
-        "SELECT subscription, checkpoint FROM agntn_webhook_jobs WHERE id = ?",
+        "SELECT subscription, checkpoint FROM agntn_tools_webhook_jobs WHERE id = ?",
         [id],
       );
       return row && (await decode(id, row));
@@ -121,7 +122,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
       const subscription = await seal(`subscription:${id}`, grant);
       if (initial) {
         await database.run(
-          `INSERT INTO agntn_webhook_jobs (id, subscription, checkpoint, expires_at, due_at)
+          `INSERT INTO agntn_tools_webhook_jobs (id, subscription, checkpoint, expires_at, due_at)
            VALUES (?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET subscription = excluded.subscription,
              expires_at = excluded.expires_at, lease = NULL, lease_until = 0`,
@@ -130,7 +131,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
         return;
       }
       const renewed = await matched(
-        `UPDATE agntn_webhook_jobs SET subscription = ?, expires_at = ?, lease = NULL,
+        `UPDATE agntn_tools_webhook_jobs SET subscription = ?, expires_at = ?, lease = NULL,
            lease_until = 0 WHERE id = ? RETURNING id`,
         [subscription, expiresAt, id],
       );
@@ -138,14 +139,14 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
     },
 
     delete(id: string) {
-      return matched("DELETE FROM agntn_webhook_jobs WHERE id = ? RETURNING id", [id]);
+      return matched("DELETE FROM agntn_tools_webhook_jobs WHERE id = ? RETURNING id", [id]);
     },
 
     async *listByName(name) {
       let after = "";
       for (;;) {
         const rows = await database.all<{ id: string; subscription: string }>(
-          "SELECT id, subscription FROM agntn_webhook_jobs WHERE id > ? ORDER BY id LIMIT 32",
+          "SELECT id, subscription FROM agntn_tools_webhook_jobs WHERE id > ? ORDER BY id LIMIT 32",
           [after],
         );
         if (!rows.length) return;
@@ -159,7 +160,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
 
     async due(limit: number): Promise<readonly string[]> {
       const rows = await database.all<{ id: string }>(
-        `SELECT id FROM agntn_webhook_jobs WHERE ${eligibleAt} <= ? ORDER BY ${eligibleAt}, id LIMIT ?`,
+        `SELECT id FROM agntn_tools_webhook_jobs WHERE ${eligibleAt} <= ? ORDER BY ${eligibleAt}, id LIMIT ?`,
         [Date.now(), limit],
       );
       return rows.map(({ id }) => id);
@@ -169,7 +170,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
       const lease = crypto.randomUUID();
       const now = Date.now();
       const [row] = await database.all<Row>(
-        `UPDATE agntn_webhook_jobs SET lease = ?, lease_until = ?
+        `UPDATE agntn_tools_webhook_jobs SET lease = ?, lease_until = ?
          WHERE id = ? AND ${eligibleAt} <= ? RETURNING subscription, checkpoint`,
         [lease, now + leaseMs, id, now],
       );
@@ -177,7 +178,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
       return {
         job: await decode(id, row),
         active() {
-          return matched(`SELECT id FROM agntn_webhook_jobs WHERE ${owned}`, [
+          return matched(`SELECT id FROM agntn_tools_webhook_jobs WHERE ${owned}`, [
             id,
             lease,
             Date.now(),
@@ -187,18 +188,18 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
           const state = await checkpoint(id, job);
           if (dueAt === undefined) {
             return await matched(
-              `UPDATE agntn_webhook_jobs SET checkpoint = ? WHERE ${owned} RETURNING id`,
+              `UPDATE agntn_tools_webhook_jobs SET checkpoint = ? WHERE ${owned} RETURNING id`,
               [state, id, lease, Date.now()],
             );
           }
           return await matched(
-            `UPDATE agntn_webhook_jobs SET checkpoint = ?, due_at = ?, lease = NULL,
+            `UPDATE agntn_tools_webhook_jobs SET checkpoint = ?, due_at = ?, lease = NULL,
                lease_until = 0 WHERE ${owned} RETURNING id`,
             [state, dueAt, id, lease, Date.now()],
           );
         },
         remove() {
-          return matched(`DELETE FROM agntn_webhook_jobs WHERE ${owned} RETURNING id`, [
+          return matched(`DELETE FROM agntn_tools_webhook_jobs WHERE ${owned} RETURNING id`, [
             id,
             lease,
             Date.now(),

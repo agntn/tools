@@ -112,6 +112,7 @@ export async function dispatch(
   ) {
     const grant = await active(grants, subscriptionId, createdAt);
     if (!grant) return false;
+    if (!fitsWebhook(body)) throw new Error("Webhook body exceeds 256 KiB");
     const post = await preparePost({ body, webhookId }, { grant, signal, sign: !openai });
     signal.throwIfAborted();
     if (!accepted(await sender(post))) {
@@ -121,6 +122,12 @@ export async function dispatch(
     }
     return true;
   }
+}
+
+const encoder = new TextEncoder();
+
+export function fitsWebhook(body: string) {
+  return body.length <= 262_144 && encoder.encode(body).length <= 262_144;
 }
 
 /**
@@ -138,8 +145,6 @@ export async function preparePost(
 ) {
   const { body, webhookId } = message;
   const { grant, signal, sign } = delivery;
-  if (new TextEncoder().encode(body).length > 262_144)
-    throw new Error("Webhook body exceeds 256 KiB");
   const post: WebhookSendRequest = {
     url: grant.url,
     signal,

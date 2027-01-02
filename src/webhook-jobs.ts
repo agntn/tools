@@ -1,6 +1,8 @@
-import type {
-  WebhookSubscriptionStore,
-  WebhookSender,
+import {
+  EventsError,
+  type WebhookSubscriptionStore,
+  type WebhookSender,
+  type WebhookSendOutcome,
 } from "@modelcontextprotocol/server/ext/events";
 import {
   createEventRegistry,
@@ -10,7 +12,7 @@ import {
   type EventWebhook,
   type RegisteredEvent,
 } from "./events.ts";
-import { messages, preparePost } from "./events/dispatch.ts";
+import { fitsWebhook, messages, preparePost } from "./events/dispatch.ts";
 import { jobStore, type Claim, type Database, type Job, type Store } from "./events/job-store.ts";
 import { guardedSender } from "./events/webhook.ts";
 
@@ -40,7 +42,8 @@ function pageState(
   source: { readonly name: string; readonly openai: boolean; readonly interval: number },
 ): Checkpoint {
   if (from === null) return { cursor: page.cursor };
-  const batch = [...messages(page, from, source)];
+  /** A local size refusal ends one delivery, just like a remote 413. */
+  const batch = Array.from(messages(page, from, source).filter(({ body }) => fitsWebhook(body)));
   if (!batch.length) return { cursor: page.cursor };
   return {
     cursor: from,
@@ -102,8 +105,19 @@ function nextDelay(page: EventPage<unknown>, interval: number) {
   return page.nextPollMs ?? (page.hasMore ? 0 : interval);
 }
 
-function shouldRetry(status: number) {
+function shouldRetry(outcome: Readonly<WebhookSendOutcome>) {
+  const status = "status" in outcome ? outcome.status : 0;
   return status !== 410 && status !== 413 && (status < 200 || status >= 300);
+}
+
+async function terminate(claim: Claim, worker: Worker, signal: AbortSignal) {
+  if (worker.openai) return await claim.remove();
+  const { code, message } = new EventsError("forbidden", "Event access denied");
+  const body = JSON.stringify({ type: "terminated", error: { code, message } });
+  const pending = { cursor: null, delay: 0, messages: [{ body, webhookId: crypto.randomUUID() }] };
+  const job = { ...claim.job, pending };
+  if (!(await claim.save(job))) return false;
+  return await flush(claim, job, { worker, signal });
 }
 
 async function deliver(claim: Claim, worker: Worker, signal: AbortSignal) {
@@ -120,7 +134,7 @@ async function deliver(claim: Claim, worker: Worker, signal: AbortSignal) {
     signal,
   });
   signal.throwIfAborted();
-  if ("forbidden" in result) return await claim.remove();
+  if ("forbidden" in result) return await terminate(claim, worker, signal);
   if ("retryAfterMs" in result) return await claim.save(job, Date.now() + result.retryAfterMs);
   const next = {
     grant,
@@ -148,11 +162,11 @@ async function flush(
     signal.throwIfAborted();
     const outcome = await worker.send(post);
     signal.throwIfAborted();
-    const status = "status" in outcome ? outcome.status : 0;
-    if (shouldRetry(status)) {
+    if (shouldRetry(outcome)) {
       const remaining = { ...pending, messages: pending.messages.slice(index) };
       return await claim.save({ ...job, pending: remaining }, Date.now() + worker.retry);
     }
+    if (pending.cursor === null) return await claim.remove();
     const rest = pending.messages.slice(index + 1);
     if (!rest.length)
       return await claim.save({ grant, cursor: pending.cursor }, Date.now() + pending.delay);
