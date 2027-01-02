@@ -78,6 +78,8 @@ async function open(profile: "sdk" | "openai" = "sdk") {
   let pause: (() => Promise<void>) | undefined;
   const access = { forbidden: false, failing: "", abort: undefined as AbortController | undefined };
   const errors: string[] = [];
+  const times = new Map<number, string>();
+  const replay: { cursor?: string; maxAgeMs?: number } = {};
   const source = defineEvent({
     name: target.name,
     description: "New comments on an issue.",
@@ -90,9 +92,10 @@ async function open(profile: "sdk" | "openai" = "sdk") {
       if (principal === access.failing) throw new Error("private provider details");
       access.abort?.abort();
       const start = cursor === null ? comments.length : Number(cursor);
-      const page = comments.slice(start, start + Math.min(maxEvents, 3));
+      const page = comments.slice(start, start + maxEvents);
       const events = page.map((text, index) => ({
         eventId: `comment-${start + index + 1}`,
+        timestamp: times.get(start + index),
         data: { text: `${principal}/${issue}/${text}` },
       }));
       const end = start + events.length;
@@ -152,6 +155,7 @@ async function open(profile: "sdk" | "openai" = "sdk") {
         method,
         params: {
           ...target,
+          ...replay,
           delivery: { mode: "webhook", url, ...(key && { secret: `whsec_${key}` }) },
           _meta: {
             "io.modelcontextprotocol/protocolVersion": version,
@@ -197,6 +201,9 @@ async function open(profile: "sdk" | "openai" = "sdk") {
   return {
     comments,
     access,
+    times,
+    replay,
+    subscribeResult: () => rpc("alice", original),
     errors,
     checks,
     posts,
@@ -499,6 +506,83 @@ it("propagates cancellation instead of reporting a failed job and continuing", a
   host.access.abort = controller;
   await expect(host.processDue(2, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
   expect(host.checks).toEqual([null, null, "0"]);
+  expect(host.errors).toEqual([]);
+});
+
+it("removes an expired job even if its checkpoint cannot be decrypted", async () => {
+  await using host = await open();
+  const { refreshBefore } = await host.subscribe();
+  using db = new DatabaseSync(host.file);
+  db.exec("UPDATE agntn_tools_webhook_jobs SET checkpoint = 'unreadable'");
+  vi.setSystemTime(Date.parse(refreshBefore));
+  await host.subscribe("bob");
+  host.comments.push("next");
+  expect(await host.processDue()).toBe(1);
+  expect(await host.processDue()).toBe(1);
+  expect(host.bodies()).toMatchObject([{ data: { text: "bob/42/next" } }]);
+  expect(host.errors).toEqual([]);
+});
+
+it("drops a pending termination when access is restored and the grant renewed", async () => {
+  await using host = await open();
+  await host.subscribe();
+  host.access.forbidden = true;
+  host.statuses.set("terminated", 503);
+  await host.processDue();
+  host.access.forbidden = false;
+  await host.subscribe("alice", rotated);
+  host.statuses.clear();
+  host.comments.push("back");
+  advance(retryMs);
+  await host.processDue();
+  expect(host.bodies()).toMatchObject([{ type: "terminated" }, { eventId: "comment-1" }]);
+});
+
+it.for(["sdk", "openai"] as const)(
+  "keeps the original age cutoff across %s replay pages",
+  async (profile) => {
+    await using host = await open(profile);
+    host.replay.cursor = "0";
+    host.replay.maxAgeMs = 1000;
+    host.comments.push("old", "new", "new", "old", "new");
+    const now = Date.now();
+    for (const index of [0, 3]) host.times.set(index, new Date(now - 60_000).toISOString());
+    host.times.set(4, new Date(now - 500).toISOString());
+    expect(await host.subscribeResult()).toMatchObject({ result: { truncated: true } });
+    await host.processDue();
+    advance(5000);
+    await host.processDue();
+    const ids = host.posts.map(({ body }) => {
+      const event = JSON.parse(body) as { type?: string; eventId?: string };
+      return event.type ?? event.eventId;
+    });
+    const gap = profile === "sdk" ? ["gap"] : [];
+    expect(ids).toEqual(["comment-2", "comment-3", ...gap, "comment-5", ...gap]);
+  },
+);
+
+it.for([true, false])("fits escaped bodies into D1 on opening replay: %s", async (opening) => {
+  await using host = await open();
+  if (opening) host.replay.cursor = "0";
+  else await host.subscribe();
+  const text = "\\".repeat(130_000);
+  host.comments.push(text, text, text, text, text);
+  host.statuses.set("comment-1", 503);
+  if (opening) await host.subscribe();
+  await host.processDue();
+  using db = new DatabaseSync(host.file);
+  const row = db
+    .prepare(
+      "SELECT length(subscription) + length(checkpoint) AS bytes FROM agntn_tools_webhook_jobs",
+    )
+    .get();
+  expect(Number(row?.bytes)).toBeLessThan(2_000_000);
+  host.statuses.clear();
+  advance(retryMs);
+  await host.processDue();
+  await host.processDue();
+  expect(host.posts).toHaveLength(6);
+  expect(host.posts[1]?.body).toBe(host.posts[0]?.body);
   expect(host.errors).toEqual([]);
 });
 

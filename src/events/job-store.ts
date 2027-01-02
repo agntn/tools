@@ -9,6 +9,7 @@ export interface Job {
     readonly previousSecret?: Readonly<WebhookSubscriptionRecord["previousSecret"]>;
   };
   readonly cursor: string | null;
+  readonly floor?: number;
   readonly pending?: {
     /** A terminal control has no next page. */
     readonly cursor: string | null;
@@ -25,6 +26,7 @@ interface Row {
 type Checkpoint = Omit<Job, "grant">;
 
 export interface Claim {
+  readonly expired: boolean;
   readonly load: () => Promise<Job>;
   readonly active: () => Promise<boolean>;
   readonly save: (job: Job, dueAt?: number) => Promise<boolean>;
@@ -48,6 +50,16 @@ const owned = "id = ? AND lease = ? AND lease_until > ?";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** Reserve space for the encrypted grant, the lease and SQLite's record header. */
+const maxCheckpoint = 1_600_000;
+
+async function pack(value: Job["grant"] | Checkpoint) {
+  const bytes = encoder.encode(JSON.stringify(value));
+  if (bytes.length < 1_100_000) return bytes;
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 /**
  * Keep the grant and checkpoint separately authenticated so rotation never overwrites a delivery.
  *
@@ -61,9 +73,12 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
     const encrypted = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv, additionalData: encoder.encode(context) },
       key,
-      encoder.encode(JSON.stringify(value)),
+      await pack(value),
     );
-    return iv.toBase64() + new Uint8Array(encrypted).toBase64();
+    const text = iv.toBase64() + new Uint8Array(encrypted).toBase64();
+    const limit = "principal" in value ? 380_000 : maxCheckpoint;
+    if (text.length > limit) throw new RangeError("Webhook job exceeds D1 storage limits");
+    return text;
   }
 
   async function open<T>(context: string, value: string): Promise<T> {
@@ -74,7 +89,10 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
         key,
         bytes.subarray(12),
       );
-      return JSON.parse(decoder.decode(plaintext)) as T;
+      const clear = new Uint8Array(plaintext);
+      if (clear[0] !== 0x1f) return JSON.parse(decoder.decode(clear)) as T;
+      const stream = new Blob([clear]).stream().pipeThrough(new DecompressionStream("gzip"));
+      return JSON.parse(await new Response(stream).text()) as T;
     } catch {
       throw new Error("Cannot decrypt webhook job");
     }
@@ -88,8 +106,8 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
     return { grant, ...checkpoint };
   }
 
-  function checkpoint(id: string, { cursor, pending }: Job) {
-    return seal(`checkpoint:${id}`, pending ? { cursor, pending } : { cursor });
+  function checkpoint(id: string, { cursor, pending, floor }: Job) {
+    return seal(`checkpoint:${id}`, { cursor, pending, floor });
   }
 
   async function matched(sql: string, params: readonly (string | number)[]) {
@@ -102,6 +120,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
         id TEXT PRIMARY KEY NOT NULL,
         subscription TEXT NOT NULL,
         checkpoint TEXT NOT NULL,
+        resume TEXT,
         expires_at INTEGER NOT NULL,
         due_at INTEGER NOT NULL,
         lease TEXT,
@@ -127,6 +146,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
           `INSERT INTO agntn_tools_webhook_jobs (id, subscription, checkpoint, expires_at, due_at)
            VALUES (?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET subscription = excluded.subscription,
+             checkpoint = coalesce(resume, checkpoint), resume = NULL,
              expires_at = excluded.expires_at, lease = NULL, lease_until = 0`,
           [id, subscription, await checkpoint(id, initial), expiresAt, Date.now()],
         );
@@ -134,6 +154,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
       }
       const renewed = await matched(
         `UPDATE agntn_tools_webhook_jobs SET subscription = ?, expires_at = ?, lease = NULL,
+           checkpoint = coalesce(resume, checkpoint), resume = NULL,
            lease_until = 0 WHERE id = ? RETURNING id`,
         [subscription, expiresAt, id],
       );
@@ -171,13 +192,14 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
     async claim(id: string, leaseMs: number) {
       const lease = crypto.randomUUID();
       const now = Date.now();
-      const [row] = await database.all<Row>(
+      const [row] = await database.all<Row & { expires_at: number }>(
         `UPDATE agntn_tools_webhook_jobs SET lease = ?, lease_until = ?
-         WHERE id = ? AND ${eligibleAt} <= ? RETURNING subscription, checkpoint`,
+         WHERE id = ? AND ${eligibleAt} <= ? RETURNING subscription, checkpoint, expires_at`,
         [lease, now + leaseMs, id, now],
       );
       if (!row) return undefined;
       return {
+        expired: row.expires_at <= now,
         load: () => decode(id, row),
         active() {
           return matched(`SELECT id FROM agntn_tools_webhook_jobs WHERE ${owned}`, [
@@ -190,8 +212,9 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
           const state = await checkpoint(id, job);
           if (dueAt === undefined) {
             return await matched(
-              `UPDATE agntn_tools_webhook_jobs SET checkpoint = ? WHERE ${owned} RETURNING id`,
-              [state, id, lease, Date.now()],
+              `UPDATE agntn_tools_webhook_jobs SET checkpoint = ?,
+               resume = CASE WHEN ? THEN checkpoint END WHERE ${owned} RETURNING id`,
+              [state, Number(job.pending?.cursor === null), id, lease, Date.now()],
             );
           }
           return await matched(

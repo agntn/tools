@@ -72,9 +72,18 @@ type Registration = Readonly<Pick<EventReads<CheckedPage>, "read">> & {
   readonly scheduled?: {
     readonly start: (signal: AbortSignal) => void;
     readonly first: (signal: AbortSignal) => boolean;
-    readonly checkpoint: (id: string, page: EventPage<unknown>, from: string | null) => void;
+    readonly maxEvents: number;
+    readonly checkpoint: (
+      id: string,
+      page: EventPage<unknown>,
+      context: EventCheckContext,
+    ) => boolean;
   };
 };
+
+function pageLimit(schedule: Registration["scheduled"], maxEvents: number) {
+  return Math.min(schedule?.maxEvents ?? maxEvents, maxEvents);
+}
 
 /** Different schemas can sit in the same list without widening their callbacks. */
 export interface EventDefinition {
@@ -221,7 +230,13 @@ export function defineEvent<const Input extends TObject, const Payload extends T
           const { principal, maxEvents = 100, maxAgeMs, signal } = context;
           const schedule = context.mode === "webhook" ? reads.scheduled : undefined;
           if (schedule && !schedule.first(signal)) return { cursor, events: [] };
-          const ctx = { principal, maxEvents, maxAgeMs, signal, cursor };
+          const ctx = {
+            principal,
+            maxEvents: pageLimit(schedule, maxEvents),
+            maxAgeMs,
+            signal,
+            cursor,
+          };
           const result = await read(args, ctx);
           if ("forbidden" in result) throw new EventsError("forbidden", "Event access denied");
           if ("retryAfterMs" in result) {
@@ -231,8 +246,8 @@ export function defineEvent<const Input extends TObject, const Payload extends T
           }
           validateIds(result, reads.profile);
           if (schedule) {
-            schedule.checkpoint(context.subscriptionId, result, cursor);
-            return { cursor: cursor ?? result.cursor, events: [] };
+            const truncated = schedule.checkpoint(context.subscriptionId, result, ctx);
+            return { cursor: cursor ?? result.cursor, truncated, events: [] };
           }
           return result;
         },

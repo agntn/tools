@@ -36,6 +36,17 @@ function positive(value: number, name: string) {
   return value;
 }
 
+/** Leave room for escaped payloads and an SDK gap in a single D1 row. */
+const pageSize = 3;
+
+function replay(page: EventPage<unknown>, floor?: number) {
+  if (floor === undefined) return page;
+  const events = page.events.filter(
+    (event) => !event.timestamp || Date.parse(event.timestamp) >= floor,
+  );
+  return events.length === page.events.length ? page : { ...page, events, truncated: true };
+}
+
 function pageState(
   page: EventPage<unknown>,
   from: string | null,
@@ -68,8 +79,17 @@ function registration(options: WebhookJobsOptions, store: Store) {
         scheduled: {
           start: (signal) => starts.add(signal),
           first: (signal) => starts.delete(signal),
-          checkpoint(id, page, from) {
-            pages.set(id, pageState(page, from, { name, openai, interval: options.intervalMs }));
+          maxEvents: pageSize,
+          checkpoint(id, page, { cursor, maxAgeMs }) {
+            const floor = maxAgeMs === undefined ? undefined : Date.now() - maxAgeMs;
+            const filtered = replay(page, floor);
+            const state = pageState(filtered, cursor, {
+              name,
+              openai,
+              interval: options.intervalMs,
+            });
+            pages.set(id, { ...state, floor });
+            return filtered.truncated === true;
           },
         },
       });
@@ -99,6 +119,10 @@ interface Worker {
   readonly openai: boolean;
   readonly interval: number;
   readonly retry: number;
+}
+
+function ageSince(floor?: number) {
+  return floor === undefined ? undefined : Math.max(0, Date.now() - floor);
 }
 
 function nextDelay(page: EventPage<unknown>, interval: number) {
@@ -132,7 +156,8 @@ async function deliver(claim: LoadedClaim, worker: Worker, signal: AbortSignal) 
   const result = await source.check(grant.arguments, {
     principal: grant.principal,
     cursor: job.cursor,
-    maxEvents: 4,
+    maxEvents: pageSize,
+    maxAgeMs: ageSince(job.floor),
     signal,
   });
   signal.throwIfAborted();
@@ -140,7 +165,8 @@ async function deliver(claim: LoadedClaim, worker: Worker, signal: AbortSignal) 
   if ("retryAfterMs" in result) return await claim.save(job, Date.now() + result.retryAfterMs);
   const next = {
     grant,
-    ...pageState(result, job.cursor, {
+    floor: job.floor,
+    ...pageState(replay(result, job.floor), job.cursor, {
       name: grant.name,
       openai: worker.openai,
       interval: worker.interval,
@@ -171,7 +197,10 @@ async function flush(
     if (pending.cursor === null) return await claim.remove();
     const rest = pending.messages.slice(index + 1);
     if (!rest.length)
-      return await claim.save({ grant, cursor: pending.cursor }, Date.now() + pending.delay);
+      return await claim.save(
+        { grant, cursor: pending.cursor, floor: job.floor },
+        Date.now() + pending.delay,
+      );
     const next = { ...job, pending: { ...pending, messages: rest } };
     if (!(await claim.save(next))) return false;
   }
@@ -209,6 +238,10 @@ export function createWebhookJobs(options: WebhookJobsOptions) {
         if (!claim) continue;
         count++;
         try {
+          if (claim.expired) {
+            await claim.remove();
+            continue;
+          }
           const job = await claim.load();
           signal.throwIfAborted();
           await deliver({ ...claim, job }, worker, signal);
