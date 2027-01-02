@@ -10,7 +10,7 @@ import {
 
 import type { EventPage, RegisteredEvent } from "../events.ts";
 import type { EventCheckContext } from "./reads.ts";
-import { eventHeaders } from "./webhook.ts";
+import { eventHeaders, type Grant } from "./webhook.ts";
 
 export interface DispatchJob extends Pick<EventCheckContext, "cursor" | "signal" | "maxEvents"> {
   readonly subscriptionId: string;
@@ -50,6 +50,28 @@ function accepted(outcome: Readonly<WebhookSendOutcome>) {
   return outcome.status >= 200 && outcome.status < 300;
 }
 
+function* messages(
+  page: EventPage<unknown>,
+  from: string,
+  source: { readonly openai: boolean; readonly name: string },
+) {
+  const { openai, name } = source;
+  for (const [index, event] of page.events.entries()) {
+    if (openai && !/^[\x21-\x7E]+$/u.test(event.eventId)) {
+      throw new Error("Webhook event IDs must be printable ASCII without spaces");
+    }
+    // Only the last event can advance past the whole page.
+    const cursor = index === page.events.length - 1 ? page.cursor : from;
+    const timestamp = event.timestamp ?? new Date().toISOString();
+    const body = JSON.stringify({ ...event, name, timestamp, cursor });
+    yield { body, webhookId: openai ? event.eventId : crypto.randomUUID(), gap: false };
+  }
+  if (page.truncated && !openai) {
+    const body = JSON.stringify({ type: "gap", cursor: page.cursor });
+    yield { body, webhookId: crypto.randomUUID(), gap: true };
+  }
+}
+
 /**
  * A checkpoint belongs to the scheduler. Never return the next one after a failed hand-off.
  *
@@ -74,28 +96,33 @@ export async function dispatch(
   if (!source) throw new Error("Unregistered webhook source");
   const page = await source.check(record.arguments, { principal, cursor, maxEvents, signal });
   if (!("events" in page) || cursor === null) return page;
-  for (const event of page.events) {
-    if (!(await deliver(event, store, send))) return;
+  for (const message of messages(page, cursor, { openai, name })) {
+    if (!(await deliver(message, store, send))) return;
   }
   return page;
 
   async function deliver(
-    event: EventPage<unknown>["events"][number],
+    {
+      body,
+      webhookId,
+      gap,
+    }: { readonly body: string; readonly webhookId: string; readonly gap: boolean },
     grants: Readonly<WebhookSubscriptionStore>,
     sender: WebhookSender,
   ) {
     const grant = await active(grants, subscriptionId, createdAt);
     if (!grant) return false;
-    if (openai && !/^[\x21-\x7E]+$/u.test(event.eventId)) {
-      throw new Error("Webhook event IDs must be printable ASCII without spaces");
+    const post = await prepare(body, webhookId, grant);
+    signal.throwIfAborted();
+    if (!accepted(await sender(post))) {
+      signal.throwIfAborted();
+      if (gap) throw new Error("Webhook gap delivery failed");
+      await retry(delivery, { subscriptionId, createdAt, webhookId, body });
     }
-    const webhookId = openai ? event.eventId : crypto.randomUUID();
-    const body = JSON.stringify({
-      ...event,
-      name,
-      timestamp: event.timestamp ?? new Date().toISOString(),
-      cursor,
-    });
+    return true;
+  }
+
+  async function prepare(body: string, webhookId: string, grant: Grant) {
     if (new TextEncoder().encode(body).length > 262_144)
       throw new Error("Webhook body exceeds 256 KiB");
     const post: WebhookSendRequest = {
@@ -111,11 +138,6 @@ export async function dispatch(
     };
     // The OpenAI sender signs with the event ID immediately before egress.
     if (!openai) post.headers = await eventHeaders(post, { id: webhookId, grant });
-    signal.throwIfAborted();
-    if (!accepted(await sender(post))) {
-      signal.throwIfAborted();
-      await retry(delivery, { subscriptionId, createdAt, webhookId, body });
-    }
-    return true;
+    return post;
   }
 }

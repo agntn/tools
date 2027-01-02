@@ -21,7 +21,8 @@ export interface EventWebhook {
 }
 
 type Post = Readonly<WebhookSendRequest>;
-type Grant = {
+export type Grant = {
+  readonly url: string;
   readonly secret: string;
   readonly previousSecret?: Readonly<WebhookSubscriptionRecord["previousSecret"]>;
 };

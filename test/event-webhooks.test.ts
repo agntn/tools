@@ -192,6 +192,36 @@ it("retains the SDK discovery contract and all three delivery modes", async () =
 });
 
 describe.each(["sdk", "openai"] as const)("%s webhooks", (profile) => {
+  it("reports a scheduled gap before advancing the SDK checkpoint", async () => {
+    await using server = open(profile);
+    const { id } = subscribed.parse(await server.client("alice").subscribe()).result;
+    server.posts.length = 0;
+    server.state.gap = true;
+    server.state.revision++;
+    const job = {
+      subscriptionId: id,
+      cursor: "0",
+      maxEvents: 1,
+      signal: new AbortController().signal,
+    };
+    const worker = server.registryForJob();
+    if (profile === "sdk") {
+      server.state.fail = true;
+      await expect(worker.dispatch(job)).rejects.toThrow("gap delivery failed");
+      expect(server.queue).toEqual([]);
+      server.state.fail = false;
+      server.posts.length = 0;
+    }
+    expect(await worker.dispatch(job)).toMatchObject({ cursor: "1", truncated: true });
+    if (profile === "openai") expect(server.posts).toEqual([]);
+    else {
+      const [post] = server.posts;
+      assert(post);
+      expect(JSON.parse(post.body)).toEqual({ type: "gap", cursor: "1" });
+      expect(post.headers["webhook-signature"]).toBe(signature(post, original));
+    }
+  });
+
   it("checks the issue header before verifying a callback", async () => {
     await using server = open(profile);
     const response = await server.client("alice").rpc(
@@ -222,7 +252,7 @@ describe.each(["sdk", "openai"] as const)("%s webhooks", (profile) => {
     const [message] = server.queue;
     assert(message);
     expect(message).toMatchObject({ subscriptionId: id, attempts: 1, delayMs: 5000 });
-    expect(JSON.parse(message.body)).toMatchObject({ data: { body: "alice/42/1" } });
+    expect(JSON.parse(message.body)).toMatchObject({ cursor: "1", data: { body: "alice/42/1" } });
     expect(JSON.stringify(message)).not.toContain(original);
     server.state.fail = false;
     await alice.subscribe(rotated);
