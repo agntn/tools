@@ -25,9 +25,11 @@ interface Row {
 type Checkpoint = Omit<Job, "grant">;
 
 export interface Claim {
-  readonly job: Job;
+  readonly load: () => Promise<Job>;
   readonly active: () => Promise<boolean>;
   readonly save: (job: Job, dueAt?: number) => Promise<boolean>;
+  /** A partial delivery may already have checkpointed a shorter suffix. */
+  readonly defer: (dueAt: number) => Promise<boolean>;
   readonly remove: () => Promise<boolean>;
 }
 
@@ -176,7 +178,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
       );
       if (!row) return undefined;
       return {
-        job: await decode(id, row),
+        load: () => decode(id, row),
         active() {
           return matched(`SELECT id FROM agntn_tools_webhook_jobs WHERE ${owned}`, [
             id,
@@ -196,6 +198,13 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
             `UPDATE agntn_tools_webhook_jobs SET checkpoint = ?, due_at = ?, lease = NULL,
                lease_until = 0 WHERE ${owned} RETURNING id`,
             [state, dueAt, id, lease, Date.now()],
+          );
+        },
+        defer(dueAt: number) {
+          return matched(
+            `UPDATE agntn_tools_webhook_jobs SET due_at = ?, lease = NULL, lease_until = 0
+             WHERE ${owned} RETURNING id`,
+            [dueAt, id, lease, Date.now()],
           );
         },
         remove() {

@@ -110,7 +110,9 @@ function shouldRetry(outcome: Readonly<WebhookSendOutcome>) {
   return status !== 410 && status !== 413 && (status < 200 || status >= 300);
 }
 
-async function terminate(claim: Claim, worker: Worker, signal: AbortSignal) {
+type LoadedClaim = Claim & { readonly job: Job };
+
+async function terminate(claim: LoadedClaim, worker: Worker, signal: AbortSignal) {
   if (worker.openai) return await claim.remove();
   const { code, message } = new EventsError("forbidden", "Event access denied");
   const body = JSON.stringify({ type: "terminated", error: { code, message } });
@@ -120,7 +122,7 @@ async function terminate(claim: Claim, worker: Worker, signal: AbortSignal) {
   return await flush(claim, job, { worker, signal });
 }
 
-async function deliver(claim: Claim, worker: Worker, signal: AbortSignal) {
+async function deliver(claim: LoadedClaim, worker: Worker, signal: AbortSignal) {
   const { job } = claim;
   const { grant } = job;
   if (grant.expiresAt <= Date.now()) return await claim.remove();
@@ -200,13 +202,26 @@ export function createWebhookJobs(options: WebhookJobsOptions) {
       signal.throwIfAborted();
       const ids = await store.due(positive(limit, "limit"));
       let count = 0;
+      const errors: Error[] = [];
       for (const id of ids) {
         signal.throwIfAborted();
         const claim = await store.claim(id, lease);
         if (!claim) continue;
         count++;
-        await deliver(claim, worker, signal);
+        try {
+          const job = await claim.load();
+          signal.throwIfAborted();
+          await deliver({ ...claim, job }, worker, signal);
+        } catch {
+          signal.throwIfAborted();
+          await claim.defer(Date.now() + worker.retry);
+          errors.push(new Error("Webhook job failed"));
+        }
       }
+      signal.throwIfAborted();
+      const { onError } = options.webhook;
+      if (errors.length && !onError) throw new AggregateError(errors, "Webhook jobs failed");
+      for (const error of errors) onError?.(error);
       return count;
     },
   };

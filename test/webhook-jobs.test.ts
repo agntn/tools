@@ -76,7 +76,8 @@ async function open(profile: "sdk" | "openai" = "sdk") {
   const challenges: WebhookSendRequest[] = [];
   const statuses = new Map<string, number>();
   let pause: (() => Promise<void>) | undefined;
-  const access = { forbidden: false };
+  const access = { forbidden: false, failing: "", abort: undefined as AbortController | undefined };
+  const errors: string[] = [];
   const source = defineEvent({
     name: target.name,
     description: "New comments on an issue.",
@@ -86,6 +87,8 @@ async function open(profile: "sdk" | "openai" = "sdk") {
     async check({ issue }, { principal, cursor, maxEvents }) {
       checks.push(cursor);
       if (access.forbidden) return { forbidden: true };
+      if (principal === access.failing) throw new Error("private provider details");
+      access.abort?.abort();
       const start = cursor === null ? comments.length : Number(cursor);
       const page = comments.slice(start, start + Math.min(maxEvents, 3));
       const events = page.map((text, index) => ({
@@ -109,6 +112,7 @@ async function open(profile: "sdk" | "openai" = "sdk") {
       webhook: {
         profile,
         ttlMs: 60_000,
+        onError: (error) => errors.push(error.message),
         sender(post) {
           const body = JSON.parse(post.body) as { type?: string; eventId: string };
           if (body.type === "verification") {
@@ -168,9 +172,9 @@ async function open(profile: "sdk" | "openai" = "sdk") {
       await handler.close();
     }
   }
-  async function processDue(limit = 1) {
+  async function processDue(limit = 1, signal = new AbortController().signal) {
     using connection = new DatabaseSync(file);
-    return await worker(connection).processDue({ limit, signal: new AbortController().signal });
+    return await worker(connection).processDue({ limit, signal });
   }
   async function duringCheck(action: () => Promise<void>) {
     const started = Promise.withResolvers<void>();
@@ -193,6 +197,7 @@ async function open(profile: "sdk" | "openai" = "sdk") {
   return {
     comments,
     access,
+    errors,
     checks,
     posts,
     challenges,
@@ -465,6 +470,36 @@ it("reads at most one page per subscription even with spare capacity", async () 
   expect(await host.processDue(2)).toBe(1);
   expect(host.checks.at(-1)).toBe("3");
   expect(host.bodies().slice(3)).toMatchObject([{ eventId: "comment-4", cursor: "4" }]);
+});
+
+it("backs off a failing source without blocking another subscriber in the same run", async () => {
+  await using host = await open();
+  await host.subscribe();
+  advance(1);
+  await host.subscribe("bob");
+  host.comments.push("A");
+  host.access.failing = "alice";
+  expect(await host.processDue(2)).toBe(2);
+  expect(host.errors).toEqual(["Webhook job failed"]);
+  expect(host.bodies()).toMatchObject([{ data: { text: "bob/42/A" } }]);
+  host.access.failing = "";
+  advance(retryMs - 1);
+  expect(await host.processDue(2)).toBe(1);
+  expect(host.posts).toHaveLength(1);
+  advance(1);
+  expect(await host.processDue(2)).toBe(1);
+  expect(host.bodies().at(-1)).toMatchObject({ data: { text: "alice/42/A" } });
+});
+
+it("propagates cancellation instead of reporting a failed job and continuing", async () => {
+  await using host = await open();
+  await host.subscribe();
+  await host.subscribe("bob");
+  const controller = new AbortController();
+  host.access.abort = controller;
+  await expect(host.processDue(2, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(host.checks).toEqual([null, null, "0"]);
+  expect(host.errors).toEqual([]);
 });
 
 it("bounds claims without losing another principal's due subscription", async () => {
