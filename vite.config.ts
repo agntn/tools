@@ -20,6 +20,7 @@ export default defineConfig({
           ...options,
           allow: [
             ...options.allow,
+            { from: "lib", name: "CryptoKey" },
             /* These carry TypeBox schemas, a signal or a request; no adapter writes to them. */
             {
               from: "file",

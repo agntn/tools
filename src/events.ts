@@ -69,6 +69,11 @@ export interface RegisteredEvent {
 type Registration = Readonly<Pick<EventReads<CheckedPage>, "read">> & {
   readonly profile?: "openai" | "sdk";
   readonly expose?: (event: RegisteredEvent) => void;
+  readonly scheduled?: {
+    readonly start: (signal: AbortSignal) => void;
+    readonly first: (signal: AbortSignal) => boolean;
+    readonly checkpoint: (id: string, page: EventPage<unknown>, from: string | null) => void;
+  };
 };
 
 /** Different schemas can sit in the same list without widening their callbacks. */
@@ -177,6 +182,14 @@ export function defineEvent<const Input extends TObject, const Payload extends T
   const inputSchema = standard(input);
   const payloadSchema: StandardSchemaWithJSON = standard(payload);
   const checkedPage = pageCheck<TObject>(payload);
+  function validateIds(result: EventPage<unknown>, profile: Registration["profile"]) {
+    if (
+      profile === "openai" &&
+      result.events.some(({ eventId }) => !/^[\x21-\x7E]+$/u.test(eventId))
+    ) {
+      throw new EventPageError("Webhook event IDs must be printable ASCII without spaces");
+    }
+  }
   return {
     name,
     register(extension, reads) {
@@ -201,7 +214,13 @@ export function defineEvent<const Input extends TObject, const Payload extends T
         payloadSchema,
         delivery: delivery(reads.profile),
         _meta: { "dev.agntn/history": history },
-        async check({ principal, maxEvents = 100, maxAgeMs, signal }, args, cursor) {
+        onSubscribe({ mode, signal }) {
+          if (mode === "webhook") reads.scheduled?.start(signal);
+        },
+        async check(context, args, cursor) {
+          const { principal, maxEvents = 100, maxAgeMs, signal } = context;
+          const schedule = context.mode === "webhook" ? reads.scheduled : undefined;
+          if (schedule && !schedule.first(signal)) return { cursor, events: [] };
           const ctx = { principal, maxEvents, maxAgeMs, signal, cursor };
           const result = await read(args, ctx);
           if ("forbidden" in result) throw new EventsError("forbidden", "Event access denied");
@@ -210,11 +229,10 @@ export function defineEvent<const Input extends TObject, const Payload extends T
               retryAfterMs: result.retryAfterMs,
             });
           }
-          if (
-            reads.profile === "openai" &&
-            result.events.some(({ eventId }) => !/^[\x21-\x7E]+$/u.test(eventId))
-          ) {
-            throw new EventPageError("Webhook event IDs must be printable ASCII without spaces");
+          validateIds(result, reads.profile);
+          if (schedule) {
+            schedule.checkpoint(context.subscriptionId, result, cursor);
+            return { cursor: cursor ?? result.cursor, events: [] };
           }
           return result;
         },

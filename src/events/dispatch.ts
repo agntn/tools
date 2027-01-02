@@ -50,7 +50,7 @@ function accepted(outcome: Readonly<WebhookSendOutcome>) {
   return outcome.status >= 200 && outcome.status < 300;
 }
 
-function* messages(
+export function* messages(
   page: EventPage<unknown>,
   from: string,
   source: { readonly openai: boolean; readonly name: string },
@@ -112,7 +112,7 @@ export async function dispatch(
   ) {
     const grant = await active(grants, subscriptionId, createdAt);
     if (!grant) return false;
-    const post = await prepare(body, webhookId, grant);
+    const post = await preparePost({ body, webhookId }, { grant, signal, sign: !openai });
     signal.throwIfAborted();
     if (!accepted(await sender(post))) {
       signal.throwIfAborted();
@@ -121,23 +121,36 @@ export async function dispatch(
     }
     return true;
   }
+}
 
-  async function prepare(body: string, webhookId: string, grant: Grant) {
-    if (new TextEncoder().encode(body).length > 262_144)
-      throw new Error("Webhook body exceeds 256 KiB");
-    const post: WebhookSendRequest = {
-      url: grant.url,
-      signal,
-      trusted: false,
-      body,
-      headers: {
-        "Content-Type": "application/json",
-        "webhook-timestamp": String(Math.floor(Date.now() / 1000)),
-        [WEBHOOK_SUBSCRIPTION_ID_HEADER]: subscriptionId,
-      },
-    };
-    // The OpenAI sender signs with the event ID immediately before egress.
-    if (!openai) post.headers = await eventHeaders(post, { id: webhookId, grant });
-    return post;
-  }
+/**
+ * @param message - The body and ID stay fixed through retries.
+ * @param delivery - The live OpenAI sender handles its own signatures at egress.
+ * @returns {Promise<WebhookSendRequest>} A POST with a fresh timestamp.
+ */
+export async function preparePost(
+  message: { readonly body: string; readonly webhookId: string },
+  delivery: {
+    readonly grant: Grant & { readonly id: string };
+    readonly signal: AbortSignal;
+    readonly sign: boolean;
+  },
+) {
+  const { body, webhookId } = message;
+  const { grant, signal, sign } = delivery;
+  if (new TextEncoder().encode(body).length > 262_144)
+    throw new Error("Webhook body exceeds 256 KiB");
+  const post: WebhookSendRequest = {
+    url: grant.url,
+    signal,
+    trusted: false,
+    body,
+    headers: {
+      "Content-Type": "application/json",
+      "webhook-timestamp": String(Math.floor(Date.now() / 1000)),
+      [WEBHOOK_SUBSCRIPTION_ID_HEADER]: grant.id,
+    },
+  };
+  if (sign) post.headers = await eventHeaders(post, { id: webhookId, grant });
+  return post;
 }

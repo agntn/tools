@@ -45,6 +45,7 @@ catalogs:
     nuxt: 4.6.3
     ufo: 1.6.4
   dev:
+    "@agntn/databases": 0.0.2
     "@agntn/ox": 0.2.0
     "@earendil-works/pi-coding-agent": 1.12.0
     "@iconify-json/lucide": 1.2.169

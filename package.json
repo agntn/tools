@@ -41,6 +41,10 @@
       "types": "./dist/events.d.mts",
       "import": "./dist/events.mjs"
     },
+    "./webhook-jobs": {
+      "types": "./dist/webhook-jobs.d.mts",
+      "import": "./dist/webhook-jobs.mjs"
+    },
     "./events-client": {
       "types": "./dist/events-client.d.mts",
       "import": "./dist/events-client.mjs"
@@ -100,6 +104,7 @@
     "test:watch": "vp test watch"
   },
   "devDependencies": {
+    "@agntn/databases": "catalog:dev",
     "@agntn/ox": "catalog:dev",
     "@earendil-works/pi-coding-agent": "catalog:dev",
     "@modelcontextprotocol/client": "catalog:deps",
@@ -120,6 +125,7 @@
     "zod": "catalog:dev"
   },
   "peerDependencies": {
+    "@agntn/databases": ">=0.0.2 <0.1",
     "@earendil-works/pi-coding-agent": ">=0.84.2 <2",
     "@modelcontextprotocol/client": ">=2.4.0 <3",
     "@modelcontextprotocol/server": ">=2.2.0 <3",
@@ -131,6 +137,9 @@
     "zod": ">=4.1.13 <5"
   },
   "peerDependenciesMeta": {
+    "@agntn/databases": {
+      "optional": true
+    },
     "@earendil-works/pi-coding-agent": {
       "optional": true
     },
