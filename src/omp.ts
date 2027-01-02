@@ -14,6 +14,7 @@ import type {
   ToolRenderResultOptions,
 } from "@oh-my-pi/pi-coding-agent";
 
+import { numberBounds } from "./bounds.ts";
 import { throwWithCauses } from "./causes.ts";
 import { wrapRuns, type Run as StyledRun } from "./cells.ts";
 import { sanitizeText } from "./escapes.ts";
@@ -30,6 +31,15 @@ import { checkSectionName, sectionText, tagSection } from "./sections.ts";
 import { hostContext } from "./updates.ts";
 
 type Component = ReturnType<NonNullable<OmpToolDefinition["renderCall"]>>;
+type SchemaNode = Readonly<Record<string, unknown>>;
+
+/**
+ * @param value - Property or item schema.
+ * @returns {boolean} Whether the node can carry a description.
+ */
+function isSchemaNode(value: unknown): value is SchemaNode {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 /** Rows OMP draws as they are, whatever width it asks for. */
 export interface TerminalRows {
@@ -101,6 +111,56 @@ function withoutIntent(tool: ToolDefinition, params: unknown): unknown {
 }
 
 /**
+ * A repeated flag takes one item at a time, but OMP reads the array's description.
+ *
+ * @param schema - Flag as registered with OMP.
+ * @returns {SchemaNode} The flag with any numeric limits appended.
+ */
+function describeNumber(schema: SchemaNode): SchemaNode {
+  const value = schema.type === "array" && isSchemaNode(schema.items) ? schema.items : schema;
+  if (value.type !== "number" && value.type !== "integer") return schema;
+  const bounds = numberBounds(value);
+  if (!bounds) return schema;
+  const { description } = schema;
+  const prefix = typeof description === "string" && description ? `${description} ` : "";
+  return { ...schema, description: prefix + bounds };
+}
+
+/**
+ * OMP prints the flag description but leaves out the limits it enforces.
+ * Copy only changed paths: other hosts share the original properties.
+ *
+ * @param schema - A flag or a group of nested flags.
+ * @returns {SchemaNode} The schema for OMP help and validation.
+ */
+function helpSchema(schema: SchemaNode): SchemaNode {
+  const { properties, items } = schema;
+  if (isSchemaNode(items) && isSchemaNode(items.properties)) {
+    const item = helpSchema(items);
+    return item === items ? schema : { ...schema, items: item };
+  }
+  if (!isSchemaNode(properties)) return describeNumber(schema);
+  const fields = helpProperties(properties);
+  return fields === properties ? schema : { ...schema, properties: fields };
+}
+
+/**
+ * @param properties - Flags at one level of the schema.
+ * @returns {SchemaNode} The original map unless a flag needs a hint.
+ */
+function helpProperties(properties: SchemaNode): SchemaNode {
+  let updated: Record<string, unknown> | undefined;
+  for (const [name, field] of Object.entries(properties)) {
+    if (!isSchemaNode(field)) continue;
+    const child = helpSchema(field);
+    if (child === field) continue;
+    updated ??= { ...properties };
+    updated[name] = child;
+  }
+  return updated ?? properties;
+}
+
+/**
  * Registers every tool on the OMP extension API.
  *
  * The schema reaches OMP through `pi.typebox.Type.Unsafe`: the host-injected
@@ -136,7 +196,7 @@ export function registerOmpTools(
       label: tool.title,
       description: tool.description,
       ...(tool.snippet === undefined ? {} : { summary: tool.snippet }),
-      parameters: Type.Unsafe<Record<string, unknown>>(wireSchema(tool)),
+      parameters: Type.Unsafe<Record<string, unknown>>(helpSchema(wireSchema(tool))),
       approval: APPROVAL[tool.effect],
       loadMode: options.loadMode,
       strict: false,
