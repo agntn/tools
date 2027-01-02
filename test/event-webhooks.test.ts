@@ -5,6 +5,7 @@ import {
   EVENTS_EXTENSION_ID,
   InMemoryWebhookSubscriptionStore,
   WEBHOOK_SUBSCRIPTION_ID_HEADER,
+  type WebhookRedelivery,
   type WebhookSendRequest,
 } from "@modelcontextprotocol/server/ext/events";
 import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
@@ -39,7 +40,7 @@ function open(profile: "sdk" | "openai", version = "2026-07-28") {
     name: target.name,
     description: "New comments on an issue.",
     history: "replayable",
-    input: Type.Object({ issue: Type.Integer() }),
+    input: Type.Object({ issue: Type.Integer({ "x-mcp-header": "Issue" }) }),
     payload: Type.Object({ body: Type.String() }),
     check({ issue }, { principal, cursor }) {
       if (state.forbidden) return { forbidden: true };
@@ -51,24 +52,31 @@ function open(profile: "sdk" | "openai", version = "2026-07-28") {
       return { cursor: next, events, truncated: state.gap };
     },
   });
-  const registry = createEventRegistry([event], {
-    getPrincipal: ({ http }) => http?.authInfo?.clientId ?? null,
-    checkIntervalMs: 100,
-    webhook: {
-      profile,
-      store,
-      ttlMs: 60_000,
-      onError(error) {
-        errors.push(error.message);
+  const queue: WebhookRedelivery[] = [];
+  const registryForJob = () =>
+    createEventRegistry([event], {
+      getPrincipal: ({ http }) => http?.authInfo?.clientId ?? null,
+      checkIntervalMs: 100,
+      webhook: {
+        profile,
+        store,
+        ttlMs: 60_000,
+        retryQueue(message) {
+          queue.push(message);
+          return Promise.resolve();
+        },
+        onError(error) {
+          errors.push(error.message);
+        },
+        sender(request) {
+          posts.push(request);
+          if (state.fail) throw new Error("private egress detail");
+          const body = state.echoChallenge ? request.body : '{"challenge":"wrong"}';
+          return Promise.resolve({ status: 200, body });
+        },
       },
-      sender(request) {
-        posts.push(request);
-        if (state.fail) throw new Error("private egress detail");
-        const body = state.echoChallenge ? request.body : '{"challenge":"wrong"}';
-        return Promise.resolve({ status: 200, body });
-      },
-    },
-  });
+    });
+  const registry = registryForJob();
   const handler = createMcpHandler(() =>
     createMcpServer(serverInfo, [echo], { extensions: registry.extensions }),
   );
@@ -83,7 +91,11 @@ function open(profile: "sdk" | "openai", version = "2026-07-28") {
         },
       };
   function client(principal: string | null) {
-    async function rpc(method: string, params: Readonly<Record<string, unknown>> = {}) {
+    async function rpc(
+      method: string,
+      params: Readonly<Record<string, unknown>> = {},
+      issue = "42",
+    ) {
       const request = new Request("https://server.example.com/mcp", {
         method: "POST",
         headers: {
@@ -91,7 +103,10 @@ function open(profile: "sdk" | "openai", version = "2026-07-28") {
           "content-type": "application/json",
           "mcp-protocol-version": version,
           "mcp-method": method,
-          ...(typeof params.name === "string" && { "mcp-name": params.name }),
+          ...(typeof params.name === "string" && {
+            "mcp-name": params.name,
+            "mcp-param-issue": issue,
+          }),
         },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, ...envelope } }),
       });
@@ -127,6 +142,8 @@ function open(profile: "sdk" | "openai", version = "2026-07-28") {
   }
   return {
     client,
+    registryForJob,
+    queue,
     errors,
     state,
     posts,
@@ -175,6 +192,56 @@ it("retains the SDK discovery contract and all three delivery modes", async () =
 });
 
 describe.each(["sdk", "openai"] as const)("%s webhooks", (profile) => {
+  it("checks the issue header before verifying a callback", async () => {
+    await using server = open(profile);
+    const response = await server.client("alice").rpc(
+      "events/subscribe",
+      {
+        ...target,
+        delivery: { ...delivery, secret: `whsec_${original}` },
+      },
+      "43",
+    );
+    expect(response).toMatchObject({ error: { code: -32020 } });
+    expect(server.posts).toEqual([]);
+  });
+
+  it("dispatches from a cold worker and retries against the current grant", async () => {
+    await using server = open(profile);
+    const alice = server.client("alice");
+    const { id } = subscribed.parse(await alice.subscribe()).result;
+    const job = {
+      subscriptionId: id,
+      cursor: "0",
+      maxEvents: 1,
+      signal: new AbortController().signal,
+    };
+    server.state.revision++;
+    server.state.fail = true;
+    expect(await server.registryForJob().dispatch(job)).toMatchObject({ cursor: "1" });
+    const [message] = server.queue;
+    assert(message);
+    expect(message).toMatchObject({ subscriptionId: id, attempts: 1, delayMs: 5000 });
+    expect(JSON.parse(message.body)).toMatchObject({ data: { body: "alice/42/1" } });
+    expect(JSON.stringify(message)).not.toContain(original);
+    server.state.fail = false;
+    await alice.subscribe(rotated);
+    await server.registryForJob().redeliver(message);
+    const post = server.posts.at(-1);
+    assert(post);
+    expect(post.body).toBe(message.body);
+    expect(post.headers["webhook-id"]).toBe(message.webhookId);
+    expect(post.headers["webhook-signature"]).toBe(
+      `${signature(post, rotated)} ${signature(post, original)}`,
+    );
+    server.posts.length = 0;
+    server.state.forbidden = true;
+    expect(await server.registryForJob().dispatch(job)).toEqual({ forbidden: true });
+    await alice.cancel();
+    await server.registryForJob().redeliver(message);
+    expect(await server.registryForJob().dispatch(job)).toBeUndefined();
+    expect(server.posts).toEqual([]);
+  });
   it("rejects anonymous subscriptions before egress and refuses a wrong challenge", async () => {
     await using server = open(profile);
     expect(await server.client(null).subscribe()).toMatchObject({ error: { code: -32024 } });

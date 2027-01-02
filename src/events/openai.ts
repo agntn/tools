@@ -35,15 +35,21 @@ export function openAiEvents(
       ctx.mcp.server.registerCapabilities(capabilities);
 
       const server = { getNegotiatedProtocolVersion: () => "2026-07-28" };
-      const mcp = new Proxy(ctx.mcp, {
+      // The SDK captures the server before installing handlers. Its later schema
+      // registration needs the real McpServer as the HTTP header lookup key.
+      const modern = new Proxy(ctx.mcp, {
         get(target, key): unknown {
           return key === "server" ? server : Reflect.get(target, key);
         },
       });
+      let installing = false;
       extension.setup({
         ...ctx,
-        mcp,
+        get mcp() {
+          return installing ? ctx.mcp : modern;
+        },
         setRequestHandler(...args) {
+          installing = true;
           if (supports(args[0])) ctx.setRequestHandler(...args);
         },
         use(method, middleware) {

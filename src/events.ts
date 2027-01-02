@@ -4,10 +4,12 @@ import {
   EventsExtension,
   type EventResult,
   type EventsOptions,
+  type WebhookRedelivery,
 } from "@modelcontextprotocol/server/ext/events";
 import type { Static, TObject } from "typebox";
 import { Value } from "typebox/value";
 
+import { dispatch, type DispatchJob } from "./events/dispatch.ts";
 import { openAiEvents } from "./events/openai.ts";
 import { webhookOptions, type EventWebhook } from "./events/webhook.ts";
 import {
@@ -258,18 +260,22 @@ function sdkEvents(options: EventOptions) {
   if (getPrincipal !== undefined && typeof getPrincipal !== "function") {
     throw new TypeError("getPrincipal must be a function");
   }
-  return new EventsExtension({
+  const delivery = webhookOptions(options.webhook, getPrincipal);
+  const extension = new EventsExtension({
     getPrincipal,
     checkIntervalMs,
     defaultNextPollMs,
     maxSubscriptions,
-    ...webhookOptions(options.webhook, getPrincipal),
+    ...delivery,
   });
+  return { extension, delivery };
 }
 
 export interface EventRegistry {
   readonly extensions: readonly ServerExtension[];
   readonly sources: readonly RegisteredEvent[];
+  readonly dispatch: (job: DispatchJob) => Promise<EventCheckResult<unknown> | undefined>;
+  readonly redeliver: (message: WebhookRedelivery) => Promise<void>;
   readonly settled: (signal?: AbortSignal) => Promise<void>;
 }
 
@@ -285,11 +291,12 @@ export function createEventRegistry(
   options: EventOptions = {},
 ): EventRegistry {
   if (!Array.isArray(events as unknown)) throw new TypeError("Expected a list of events");
-  const extension = sdkEvents(options);
+  const { extension, delivery } = sdkEvents(options);
   const names = new Set<string>();
   const sources: RegisteredEvent[] = [];
   const reads = new EventReads<CheckedPage>();
   const profile = options.webhook && (options.webhook.profile ?? "sdk");
+  const scheduled = { ...delivery, openai: profile === "openai" };
   const registration: Registration = {
     read: reads.read.bind(reads),
     profile,
@@ -306,6 +313,8 @@ export function createEventRegistry(
   return {
     extensions,
     sources: Object.freeze(sources),
+    dispatch: (job) => dispatch(job, sources, scheduled),
+    redeliver: (message) => extension.redeliver(message),
     settled: (signal?: AbortSignal) => extension.settled({ signal }),
   };
 }

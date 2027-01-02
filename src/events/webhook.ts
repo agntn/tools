@@ -16,6 +16,7 @@ export interface EventWebhook {
   /** The store holds signing keys. Protect it like the callback itself. */
   readonly store?: Readonly<WebhookSubscriptionStore>;
   readonly retryDelaysMs?: readonly number[];
+  readonly retryQueue?: EventsOptions["webhookRetryQueue"];
   readonly onError?: (error: Readonly<Error>) => void;
 }
 
@@ -44,7 +45,10 @@ async function signature(secret: string, content: string) {
  * @param delivery - Source ID and current grant.
  * @returns {Promise<HeadersInit>} Headers signed with both keys during rotation.
  */
-async function eventHeaders(post: Post, delivery: { readonly id: string; readonly grant: Grant }) {
+export async function eventHeaders(
+  post: Post,
+  delivery: { readonly id: string; readonly grant: Grant },
+) {
   const { id, grant } = delivery;
   const timestamp = post.headers["webhook-timestamp"];
   const content = `${id}.${timestamp}.${post.body}`;
@@ -148,6 +152,7 @@ export function webhookOptions(
     webhookSender: guardedSender(profile === "openai" ? openAiSender(sender, store) : sender),
     webhookStore: store,
     webhookRetryDelaysMs: webhook.retryDelaysMs,
+    webhookRetryQueue: webhook.retryQueue,
     onerror: () => webhook.onError?.(new Error("Event delivery failed")),
   };
 }
