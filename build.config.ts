@@ -15,6 +15,7 @@ export default defineBuildConfig({
         "./src/skills.ts",
         "./src/skills-client.ts",
         "./src/events.ts",
+        "./src/webhook-jobs.ts",
         "./src/events-client.ts",
         "./src/stdio.ts",
         "./src/h3.ts",

@@ -84,7 +84,7 @@ function openAiSender(
   };
 }
 
-function guardedSender(send: WebhookSender): WebhookSender {
+export function guardedSender(send: WebhookSender): WebhookSender {
   return async (post) => {
     try {
       const url = new URL(post.url);

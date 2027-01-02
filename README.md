@@ -117,6 +117,16 @@ Pick a skill with `/mcp-skill` or go straight to `/mcp-skill slugs skill://slugs
 
 Approve the instructions for your next turn. For a supporting file, use `/mcp-skill-file references/examples.md` on the last skill you approved. Neither command installs a skill or runs a script.
 
+### Run webhooks on a schedule
+
+A Worker can go to sleep before the first retry. Use `createWebhookJobs` from `@agntn/tools/webhook-jobs` with a D1 client from `@agntn/databases/d1/binding` and a shared AES-GCM `CryptoKey`. Keep the key outside the database.
+
+Create `jobs` with `createWebhookJobs({ events, getPrincipal, webhook, database, key, intervalMs })`. Run `await jobs.migrate()` once and pass `jobs.extensions` to the server.
+
+Call `await jobs.processDue({ limit: 10, signal })` from Cron for up to ten subscriptions, one page each. A retry keeps the original body and webhook ID. The receiver can spot a repeat even if the previous Worker died after the POST.
+
+Install `@agntn/databases` only for this adapter. Plain Events still work without it.
+
 ### Follow MCP events in Pi and OMP
 
 A new comment on #42 deserves a ping. A whole model turn? Probably not.
