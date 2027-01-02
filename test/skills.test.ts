@@ -53,7 +53,7 @@ async function addCatalog(root: string) {
   return dir;
 }
 
-it("runs the packed skill example and serves skills over stdio and HTTP outside the checkout", async () => {
+it("serves skills and composed MCP packages from the tarball outside the checkout", async () => {
   await using pkg = await tempPackage();
   const archive = join(pkg.path, "tools.tgz");
   const modules = join(pkg.path, "node_modules");
@@ -78,8 +78,13 @@ it("runs the packed skill example and serves skills over stdio and HTTP outside 
   expect(output.trim()).toBe("16\nInvalid arguments at /spiders: must be >= 0");
 
   await addCatalog(pkg.path);
-  await copyFile(join(import.meta.dirname, "copies/skills.ts"), join(pkg.path, "check.mts"));
-  execFileSync(process.execPath, ["check.mts"], { cwd: pkg.path, timeout: 15_000 });
+  for (const exampleName of ["skills", "packages"]) {
+    await copyFile(
+      join(import.meta.dirname, `copies/${exampleName}.ts`),
+      join(pkg.path, "check.mts"),
+    );
+    execFileSync(process.execPath, ["check.mts"], { cwd: pkg.path, timeout: 15_000 });
+  }
 }, 30_000);
 
 it("walks pages and reads the package's original files across fresh HTTP servers", async ({

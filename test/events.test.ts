@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { createEventExtensions, defineEvent } from "../src/events.ts";
 import { Type } from "../src/index.ts";
+import { composeMcpPackages } from "../src/mcp-packages.ts";
 import { createMcpServer, type McpExtensionOptions } from "../src/mcp.ts";
 import { echo, serverInfo } from "./fixtures/demo.ts";
 
@@ -53,6 +54,20 @@ async function open(extensions: McpExtensionOptions["extensions"], principal = "
     [Symbol.asyncDispose]: close,
   };
 }
+
+it("names both owners and refuses repairs aimed at another package", () => {
+  const event = defineEvent({ ...source, check: () => ({ events: [], cursor: "0" }) });
+  const first = { name: "first", tools: [echo], events: [event] };
+  expect(() => composeMcpPackages([first, { name: "second", tools: [echo] }])).toThrow(
+    /demo_echo.*first.*second/,
+  );
+  expect(() => composeMcpPackages([first, { name: "second", events: [event] }])).toThrow(
+    /comment\.added.*first.*second/,
+  );
+  expect(() =>
+    composeMcpPackages([first, { name: "second", prepareArguments: { demo_echo: () => ({}) } }]),
+  ).toThrow(/second.*demo_echo/);
+});
 
 it("shares a read across servers without sharing delivery or the resume position", async () => {
   const joined = Promise.withResolvers<void>();
