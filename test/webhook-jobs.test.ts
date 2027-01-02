@@ -134,7 +134,6 @@ async function open(profile: "sdk" | "openai" = "sdk") {
   async function rpc(principal: string, key?: string) {
     using connection = new DatabaseSync(file);
     const jobs = worker(connection);
-    await jobs.migrate();
     const handler = createMcpHandler(() =>
       createMcpServer(serverInfo, [echo], { extensions: jobs.extensions }),
     );
@@ -210,6 +209,7 @@ async function open(profile: "sdk" | "openai" = "sdk") {
     challenges,
     statuses,
     file,
+    worker,
     processDue,
     duringCheck,
     bodies: () => posts.map(({ body }) => JSON.parse(body) as unknown),
@@ -227,6 +227,29 @@ function advance(ms: number) {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it("starts Cron and a subscription together before the first delivery", async () => {
+  await using host = await open();
+  await Promise.all([host.processDue(), host.subscribe()]);
+  host.comments.push("A");
+  advance(intervalMs);
+  expect(await host.processDue()).toBe(1);
+  expect(host.bodies()).toMatchObject([{ eventId: "comment-1" }]);
+});
+
+it("retries a failed migration on the same worker", async () => {
+  await using host = await open();
+  using db = new DatabaseSync(host.file);
+  const jobs = host.worker(db);
+  const run = () => jobs.processDue({ limit: 1, signal: new AbortController().signal });
+  db.exec("PRAGMA query_only = ON");
+  await expect(run()).rejects.toThrow(/readonly/i);
+  db.exec("PRAGMA query_only = OFF");
+  expect(await run()).toBe(0);
+  await jobs.migrate();
+  await host.subscribe();
+  expect(await run()).toBe(1);
 });
 
 it("keeps other packages' webhook tables and indexes intact in a shared database", async () => {

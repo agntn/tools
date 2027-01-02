@@ -121,7 +121,7 @@ Approve the instructions for your next turn. For a supporting file, use `/mcp-sk
 
 A Worker can go to sleep before the first retry. Use `createWebhookJobs` from `@agntn/tools/webhook-jobs` with a D1 client from `@agntn/databases/d1/binding` and a shared AES-GCM `CryptoKey`. Keep the key outside the database.
 
-Create `jobs` with `createWebhookJobs({ events, getPrincipal, webhook, database, key, intervalMs })`. Run `await jobs.migrate()` once and pass `jobs.extensions` to the server.
+Create `jobs` with `createWebhookJobs({ events, getPrincipal, webhook, database, key, intervalMs })` and pass `jobs.extensions` to the server. Cron can beat the first subscriber to the queue. Whoever gets there first sets up storage. Call `await jobs.migrate()` only if you want to do it ahead of time.
 
 Call `await jobs.processDue({ limit: 10, signal })` from Cron for up to ten subscriptions, one page each. A retry keeps the original body and webhook ID. The receiver can spot a repeat even if the previous Worker died after the POST.
 
