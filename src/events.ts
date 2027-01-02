@@ -8,6 +8,8 @@ import {
 import type { Static, TObject } from "typebox";
 import { Value } from "typebox/value";
 
+import { openAiEvents } from "./event-openai.ts";
+import { webhookOptions, type EventWebhook } from "./event-webhook.ts";
 import {
   EventReads,
   type EventBackoff,
@@ -17,6 +19,7 @@ import {
 import { Type } from "./index.ts";
 
 export type { EventBackoff, EventCheckContext, EventReadKey } from "./event-reads.ts";
+export type { EventWebhook } from "./event-webhook.ts";
 
 /** A page ends at its own cursor, never at the head of the log. */
 export interface EventPage<Data> {
@@ -33,7 +36,7 @@ export interface EventPage<Data> {
 
 export type EventCheckResult<Data> = EventPage<Data> | EventBackoff | { readonly forbidden: true };
 
-/** One source for both poll and push. */
+/** All delivery modes read the same source. */
 export interface EventSource<Input extends TObject, Payload extends TObject> {
   readonly name: string;
   readonly description: string;
@@ -49,20 +52,40 @@ export interface EventSource<Input extends TObject, Payload extends TObject> {
   ) => EventCheckResult<Static<Payload>> | Promise<EventCheckResult<Static<Payload>>>;
 }
 
-type CheckedPage = EventResult<unknown> | { readonly forbidden: true };
+type CheckedPage = (EventResult<unknown> & { cursor: string }) | { readonly forbidden: true };
+
+/** A scheduler supplies the same principal and cursor as a live subscription. */
+export interface RegisteredEvent {
+  readonly name: string;
+  readonly description: string;
+  readonly history: "observed" | "replayable";
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+  readonly payloadSchema: Readonly<Record<string, unknown>>;
+  readonly check: (args: unknown, context: EventCheckContext) => Promise<EventCheckResult<unknown>>;
+}
+
+type Registration = Readonly<Pick<EventReads<CheckedPage>, "read">> & {
+  readonly profile?: "openai" | "sdk";
+  readonly expose?: (event: RegisteredEvent) => void;
+};
 
 /** Different schemas can sit in the same list without widening their callbacks. */
 export interface EventDefinition {
   readonly name: string;
   readonly register: (
     extension: Readonly<Pick<EventsExtension, "registerEvent">>,
-    reads: Readonly<Pick<EventReads<CheckedPage>, "read">>,
+    reads: Registration,
   ) => void;
 }
 
 export type EventOptions = Readonly<
   Pick<EventsOptions, "getPrincipal" | "checkIntervalMs" | "defaultNextPollMs" | "maxSubscriptions">
->;
+> & { readonly webhook?: EventWebhook };
+
+function delivery(profile: Registration["profile"]) {
+  if (profile === "openai") return { poll: false, push: false } as const;
+  return profile === "sdk" ? {} : ({ webhook: false } as const);
+}
 
 function standard<Schema extends TObject>(schema: Schema): StandardSchemaWithJSON<Static<Schema>> {
   if (typeof schema !== "object" || schema === null || schema.type !== "object") {
@@ -148,17 +171,33 @@ export function defineEvent<const Input extends TObject, const Payload extends T
   if (history !== "observed" && history !== "replayable") {
     throw new TypeError('Event history must be "observed" or "replayable"');
   }
-  const inputSchema = standard(source.input);
-  const payloadSchema: StandardSchemaWithJSON = standard(source.payload);
-  const checkedPage = pageCheck<TObject>(source.payload);
+  const { input, payload } = source;
+  const inputSchema = standard(input);
+  const payloadSchema: StandardSchemaWithJSON = standard(payload);
+  const checkedPage = pageCheck<TObject>(payload);
   return {
     name,
     register(extension, reads) {
+      reads.expose?.({
+        name,
+        description,
+        history,
+        inputSchema: inputSchema["~standard"].jsonSchema.input({ target: "draft-2020-12" }),
+        payloadSchema: payloadSchema["~standard"].jsonSchema.output({ target: "draft-2020-12" }),
+        async check(args, context) {
+          if (!Value.Check(input, args))
+            throw new EventsError("invalidParams", "Invalid event arguments");
+          if (!Number.isSafeInteger(context.maxEvents) || context.maxEvents < 1) {
+            throw new RangeError("Expected a positive maxEvents");
+          }
+          return await read(args, context);
+        },
+      });
       extension.registerEvent(name, {
         description,
         inputSchema,
         payloadSchema,
-        delivery: { webhook: false },
+        delivery: delivery(reads.profile),
         _meta: { "dev.agntn/history": history },
         async check({ principal, maxEvents = 100, maxAgeMs, signal }, args, cursor) {
           const ctx = { principal, maxEvents, maxAgeMs, signal, cursor };
@@ -168,6 +207,12 @@ export function defineEvent<const Input extends TObject, const Payload extends T
             throw new EventsError("resourceExhausted", "Event source rate limited", {
               retryAfterMs: result.retryAfterMs,
             });
+          }
+          if (
+            reads.profile === "openai" &&
+            result.events.some(({ eventId }) => !/^[\x21-\x7E]+$/u.test(eventId))
+          ) {
+            throw new EventPageError("Webhook event IDs must be printable ASCII without spaces");
           }
           return result;
         },
@@ -197,7 +242,7 @@ export function defineEvent<const Input extends TObject, const Payload extends T
  * Build once outside the server factory. Each call owns its reads.
  *
  * @param events - Sources to serve together.
- * @param options - Subscriber identity, polling cadence and capacity.
+ * @param options - Subscriber identity, delivery modes, polling cadence and capacity.
  * @returns {readonly ServerExtension[]} No extension for an empty list.
  * @throws {TypeError} For duplicate event names or invalid options.
  */
@@ -205,24 +250,62 @@ export function createEventExtensions(
   events: readonly EventDefinition[],
   options: EventOptions = {},
 ): readonly ServerExtension[] {
-  if (!Array.isArray(events as unknown)) throw new TypeError("Expected a list of events");
+  return createEventRegistry(events, options).extensions;
+}
+
+function sdkEvents(options: EventOptions) {
   const { getPrincipal, checkIntervalMs, defaultNextPollMs, maxSubscriptions } = options;
   if (getPrincipal !== undefined && typeof getPrincipal !== "function") {
     throw new TypeError("getPrincipal must be a function");
   }
-  const extension = new EventsExtension({
+  return new EventsExtension({
     getPrincipal,
     checkIntervalMs,
     defaultNextPollMs,
     maxSubscriptions,
+    ...webhookOptions(options.webhook, getPrincipal),
   });
-  if (events.length === 0) return [];
+}
+
+export interface EventRegistry {
+  readonly extensions: readonly ServerExtension[];
+  readonly sources: readonly RegisteredEvent[];
+  readonly settled: (signal?: AbortSignal) => Promise<void>;
+}
+
+/**
+ * Scheduled checks share live reads and backoff within one registry.
+ *
+ * @param events - Sources to serve together.
+ * @param options - Subscriber identity, delivery modes, polling cadence and capacity.
+ * @returns {EventRegistry} The extensions, sources and a wait for outstanding deliveries.
+ */
+export function createEventRegistry(
+  events: readonly EventDefinition[],
+  options: EventOptions = {},
+): EventRegistry {
+  if (!Array.isArray(events as unknown)) throw new TypeError("Expected a list of events");
+  const extension = sdkEvents(options);
   const names = new Set<string>();
+  const sources: RegisteredEvent[] = [];
   const reads = new EventReads<CheckedPage>();
+  const profile = options.webhook && (options.webhook.profile ?? "sdk");
+  const registration: Registration = {
+    read: reads.read.bind(reads),
+    profile,
+    expose: (event) => sources.push(event),
+  };
   for (const event of events) {
     if (names.has(event.name)) throw new TypeError(`Duplicate event: ${event.name}`);
     names.add(event.name);
-    event.register(extension, reads);
+    event.register(extension, registration);
   }
-  return [extension];
+  const extensions: readonly ServerExtension[] = events.length
+    ? [profile === "openai" ? openAiEvents(extension) : extension]
+    : [];
+  return {
+    extensions,
+    sources: Object.freeze(sources),
+    settled: (signal?: AbortSignal) => extension.settled({ signal }),
+  };
 }
