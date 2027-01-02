@@ -2,10 +2,9 @@ import { createHmac } from "node:crypto";
 import { mkdtempDisposable, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 
-import { createD1 } from "@agntn/databases/d1/binding";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import {
   WEBHOOK_SUBSCRIPTION_ID_HEADER,
@@ -20,6 +19,7 @@ import { Type } from "../src/index.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { createWebhookJobs } from "../src/webhook-jobs.ts";
 import { echo, serverInfo } from "./fixtures/demo.ts";
+import { sqlite } from "./fixtures/sqlite.ts";
 
 const original = Buffer.alloc(32, 1).toString("base64");
 const rotated = Buffer.alloc(32, 2).toString("base64");
@@ -36,32 +36,6 @@ function signature(post: Readonly<WebhookSendRequest>, key: string) {
   const { headers, body } = post;
   const signed = `${headers["webhook-id"]}.${headers["webhook-timestamp"]}.${body}`;
   return `v1,${createHmac("sha256", Buffer.from(key, "base64")).update(signed).digest("base64")}`;
-}
-
-function sqlite(connection: Pick<DatabaseSync, "prepare">) {
-  const binding = {
-    prepare(sql: string) {
-      const statement = connection.prepare(sql);
-      let params: readonly SQLInputValue[] = [];
-      return {
-        bind(...values: readonly SQLInputValue[]) {
-          params = values;
-          return this;
-        },
-        all<T>() {
-          return Promise.resolve({ results: statement.all(...params) as T[] });
-        },
-        first<T>() {
-          return Promise.resolve((statement.get(...params) as T | undefined) ?? null);
-        },
-        run() {
-          const { changes } = statement.run(...params);
-          return Promise.resolve({ meta: { changes: Number(changes) } });
-        },
-      };
-    },
-  };
-  return createD1(binding);
 }
 
 async function open(profile: "sdk" | "openai" = "sdk") {

@@ -29,6 +29,7 @@ import {
   type McpServerInfo,
   type ProgressParams,
 } from "./mcp-answers.ts";
+import { watchTransport, type McpTrafficOptions } from "./mcp/traffic.ts";
 import { hostAsk } from "./questions.ts";
 
 /** The line under the reason when a dropped answer may hide a write. */
@@ -42,6 +43,8 @@ type SdkExtension = SdkOptions extends { extensions?: readonly (infer Extension)
 
 /** Tool options for {@link createMcpServer}. */
 export interface McpServerOptions extends McpToolOptions {
+  /** Observe protocol messages, even when the client never calls a tool. */
+  readonly traffic?: McpTrafficOptions;
   /** Asked before and after each call: a reason or a throw turns it away, `undefined` doesn't. */
   readonly refuse?: () => string | undefined | PromiseLike<string | undefined>;
 }
@@ -60,6 +63,8 @@ type ServerFor<Options> = Options extends { readonly extensions: readonly SdkExt
     : Server | McpServer;
 
 export { resolveMcpContext, type McpClientContext, type McpHint } from "./mcp-context.ts";
+export type { McpTraffic, McpTrafficOptions } from "./mcp/traffic.ts";
+export { createMcpTrafficHistory } from "./mcp/traffic-history.ts";
 
 export {
   callTool,
@@ -135,6 +140,8 @@ export function createMcpServer(
     { instructions, extensions },
   );
   const { server } = host;
+  const { traffic } = options;
+  if (traffic) server.connect = watchTransport(server.connect.bind(server), traffic);
   if (extensions?.length && server.getCapabilities().extensions === undefined) {
     throw new TypeError("MCP extensions require @modelcontextprotocol/server 2.5 or later.");
   }
