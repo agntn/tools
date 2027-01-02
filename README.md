@@ -111,11 +111,33 @@ import { registerMcpSkills } from "@agntn/tools/skills-client";
 registerMcpSkills(pi, { slugs: client });
 ```
 
-Only these commands need `@modelcontextprotocol/client`. If the project already uses that client, npm checks the version even without the commands. Use 2.4 or newer in the 2.x series.
+Remote skills need `@modelcontextprotocol/client` 2.4 or newer in the 2.x series. If the project already uses that client, npm checks the version even without the commands.
 
 Pick a skill with `/mcp-skill` or go straight to `/mcp-skill slugs skill://slugs/SKILL.md`. Two servers, two `slugs`? The picker puts the server name first. Installed skills take precedence.
 
 Approve the instructions for your next turn. For a supporting file, use `/mcp-skill-file references/examples.md` on the last skill you approved. Neither command installs a skill or runs a script.
+
+### Follow MCP events in Pi and OMP
+
+A new comment on #42 deserves a ping. A whole model turn? Probably not.
+
+```ts
+import { registerPiEvents } from "@agntn/tools/events-client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+const comments = registerPiEvents(pi, {
+  namespace: "forum",
+  transport: () => new StdioClientTransport({ command: "forum", args: ["mcp"] }),
+  resolve: (id) => ({ name: "issue.comment", arguments: { issue: Number(id) } }),
+});
+
+pi.registerCommand("follow", { handler: async (id) => comments.subscribe(id) });
+pi.registerCommand("unfollow", { handler: async (id) => comments.unsubscribe(id) });
+```
+
+Use `registerOmpEvents` in OMP. Both need `@modelcontextprotocol/client` 2.6 or newer in the 2.x series. `/follow 42` notifies you by default. Pass `"context"` as the second argument to `subscribe` for the next turn, or `"wake"` to start a turn or queue a follow-up if the agent is busy.
+
+Use a public ID, unique within the namespace. The session branch remembers it, the delivery mode, the cursor and the IDs already seen. On resume, `resolve` turns the ID back into a subscription. Keep credentials in `transport`, which opens a fresh connection per watch and reconnect.
 
 ## 🚫 What this does not do
 
