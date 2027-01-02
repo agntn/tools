@@ -2443,6 +2443,38 @@ describe("OMP adapter", () => {
     return (component as { render: (width: number) => readonly string[] }).render(width);
   }
 
+  it("shows numeric limits on OMP flags without rewriting the shared schema", () => {
+    const closed = { additionalProperties: false };
+    const input = Type.Object(
+      {
+        limit: Type.Integer({ description: "Rows.", minimum: 1, maximum: 500 }),
+        offset: Type.Optional(Type.Integer({ minimum: 0 })),
+        filter: Type.Object({ score: Type.Number({ exclusiveMaximum: 0 }) }, closed),
+        weights: Type.Array(Type.Number({ exclusiveMinimum: 0 }), { description: "Weights." }),
+        rows: Type.Array(Type.Object({ count: Type.Integer({ maximum: 0 }) }, closed)),
+        free: Type.Number({ description: "Any number." }),
+        choice: Type.Union([Type.Number({ minimum: 1 }), Type.String()]),
+      },
+      closed,
+    );
+    const original = JSON.stringify(input);
+    const [tool] = register(undefined, [
+      defineTool({ ...echo, input, execute: () => ({ content: [], details: null }) }),
+    ]);
+    expect(tool?.parameters).toMatchObject({
+      properties: {
+        limit: { description: "Rows. (>= 1, <= 500)", minimum: 1, maximum: 500 },
+        offset: { description: "(>= 0)", minimum: 0 },
+        filter: { properties: { score: { description: "(< 0)", exclusiveMaximum: 0 } } },
+        weights: { description: "Weights. (> 0)", items: { exclusiveMinimum: 0 } },
+        rows: { items: { properties: { count: { description: "(<= 0)" } } } },
+        free: { description: "Any number." },
+      },
+    });
+    expect(tool?.parameters).not.toHaveProperty("properties.choice.description");
+    expect(JSON.stringify(input)).toBe(original);
+  });
+
   it("leaves the load mode to OMP unless asked", () => {
     expect(register().map((tool) => tool.loadMode)).toEqual([undefined, undefined, undefined]);
   });
