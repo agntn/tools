@@ -9,5 +9,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "files": ["adapters.ts", "skills.ts"]
+  "files": ["adapters.ts", "skills.ts", "packages.ts"]
 }
