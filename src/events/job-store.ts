@@ -114,7 +114,9 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
     return (await database.all(sql, params)).length !== 0;
   }
 
-  async function initialize() {
+  let ready = false;
+  async function migrate() {
+    if (ready) return;
     await database.run(`CREATE TABLE IF NOT EXISTS agntn_tools_webhook_jobs (
         id TEXT PRIMARY KEY NOT NULL,
         subscription TEXT NOT NULL,
@@ -127,15 +129,7 @@ export function jobStore(database: Readonly<Database>, key: CryptoKey): Store {
       )`);
     await database.run(`CREATE INDEX IF NOT EXISTS agntn_tools_webhook_due
         ON agntn_tools_webhook_jobs (${eligibleAt}, id)`);
-  }
-
-  let ready: Promise<void> | undefined;
-  function migrate() {
-    ready ??= initialize().catch((error: unknown) => {
-      ready = undefined;
-      throw error;
-    });
-    return ready;
+    ready = true;
   }
 
   return {
