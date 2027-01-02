@@ -59,6 +59,8 @@ type ServerFor<Options> = Options extends { readonly extensions: readonly SdkExt
     ? Server
     : Server | McpServer;
 
+export { resolveMcpContext, type McpClientContext, type McpHint } from "./mcp-context.ts";
+
 export {
   callTool,
   errorResult,
@@ -156,6 +158,7 @@ export function createMcpServer(
       };
       const envelope = ctx.mcpReq.envelope as Readonly<Record<string, unknown>> | undefined;
       const modern = envelope?.["io.modelcontextprotocol/clientCapabilities"];
+      const clientInfo = envelope?.["io.modelcontextprotocol/clientInfo"];
       const capabilities = modern ?? server.getClientCapabilities();
       const { signal } = ctx.mcpReq;
       const way = askWay(modern, capabilities);
@@ -166,7 +169,7 @@ export function createMcpServer(
       const round = way === "round" ? questionRound(retry, askForm(modern)) : undefined;
       const context = {
         signal,
-        ...mcpHost({ request: ctx.http?.req, meta }),
+        ...mcpHost({ request: ctx.http?.req, meta, clientName: envelopeName(clientInfo) }),
         ...(progressToken === undefined ? {} : { progress: progressSteps(notify) }),
         ...(way === "openai"
           ? {
@@ -188,6 +191,14 @@ export function createMcpServer(
   });
 
   return extensions === undefined ? server : host;
+}
+
+/* The rest of the envelope stays with the SDK. */
+function envelopeName(info: unknown): string | undefined {
+  if (info && typeof info === "object" && "name" in info && typeof info.name === "string") {
+    return info.name;
+  }
+  return undefined;
 }
 
 /**
