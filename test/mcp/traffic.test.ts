@@ -131,6 +131,56 @@ it("keeps an SSE error distinct from HTTP 200 on simultaneous connections", asyn
   }
 });
 
+it.for([false, true])(
+  "only reports unfinished requests when cancelling SSE after a reply (batch: %s)",
+  async (batch) => {
+    const events: McpTraffic[] = [];
+    const release = Promise.withResolvers<undefined>();
+    const server = createMcpServer(serverInfo, [echo], {
+      traffic: {
+        observe(event) {
+          events.push(event);
+        },
+      },
+      refuse: () => release.promise,
+    });
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+    });
+    await server.connect(transport);
+    const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+    const call = {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: echo.name, arguments: { text: "hi" } },
+    };
+    try {
+      const response = await transport.handleRequest(
+        new Request("https://example.org/mcp", {
+          method: "POST",
+          headers: {
+            accept: "application/json, text/event-stream",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(batch ? [list, call] : list),
+        }),
+      );
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("Missing SSE body");
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain(echo.name);
+      await reader.cancel();
+      expect(events.filter((event) => event.kind === "disconnect")).toMatchObject(
+        batch ? [{ method: "tools/call", request: 2 }] : [],
+      );
+    } finally {
+      release.resolve(undefined);
+      await setImmediate();
+      await server.close();
+    }
+  },
+);
+
 it("observes discovery and Events on the HTTP transport created by the SDK", async () => {
   const events: McpTraffic[] = [];
   const handler = createMcpHandler(() =>

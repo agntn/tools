@@ -41,7 +41,7 @@ function methodName(value: string) {
   return /^[\w.-][\w./-]{0,255}$/u.test(value) ? value : "[redacted]";
 }
 
-function exchanges() {
+function exchanges(markAnswered: (pair: Exchange) => void) {
   const pending = { in: new Map<Id, Exchange>(), out: new Map<Id, Exchange>() };
   const cancelled = { in: new Map<Id, Exchange>(), out: new Map<Id, Exchange>() };
   let sequence = 0;
@@ -69,19 +69,20 @@ function exchanges() {
   return (direction: Direction, message: Message): Frame => {
     if (message.method === undefined) {
       const pair = take(direction === "in" ? "out" : "in", message.id);
+      if (pair) markAnswered(pair);
       return message.error
-        ? { kind: "error", code: message.error.code, ...pair }
-        : { kind: "result", ...pair };
+        ? { ...pair, kind: "error", code: message.error.code }
+        : { ...pair, kind: "result" };
     }
     const method = methodName(message.method);
     if (message.id !== undefined && message.id !== null) {
-      const pair = { request: ++sequence, method };
+      const pair = { kind: "request" as const, request: ++sequence, method };
       cancelled[direction].delete(message.id);
       pending[direction].set(message.id, pair);
-      return { kind: "request", ...pair };
+      return pair;
     }
     if (method === "notifications/cancelled") {
-      return { kind: "cancel", ...cancel(direction, message.params?.requestId) };
+      return { ...cancel(direction, message.params?.requestId), kind: "cancel" };
     }
     return { kind: "notification", method };
   };
@@ -89,7 +90,8 @@ function exchanges() {
 
 function observeConnection(options: McpTrafficOptions) {
   const connection = crypto.randomUUID();
-  const frame = exchanges();
+  const answered = new WeakSet<Exchange>();
+  const frame = exchanges((pair) => answered.add(pair));
   let closed = false;
   async function emit(event: McpTraffic) {
     try {
@@ -105,8 +107,9 @@ function observeConnection(options: McpTrafficOptions) {
       void emit({ connection, time: Date.now(), direction, ...event }).catch(() => undefined);
       return event;
     },
-    disconnect({ request, method }: Exchange) {
-      if (!closed)
+    disconnect(pair: Exchange) {
+      const { request, method } = pair;
+      if (!closed && !answered.has(pair))
         void emit({ connection, time: Date.now(), kind: "disconnect", request, method }).catch(
           () => undefined,
         );

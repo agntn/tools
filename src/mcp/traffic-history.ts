@@ -12,6 +12,7 @@ interface Page {
 
 /**
  * Store protocol frames separately from tool usage. A request and its reply aren't two calls.
+ * On Workers, create one history per request. A stalled write blocks this instance's queue.
  *
  * @param database - D1 client shared by the hosts.
  * @param scope - Tenant or user ID from the host, never from client metadata.
