@@ -8,18 +8,18 @@ import {
 import type { Static, TObject } from "typebox";
 import { Value } from "typebox/value";
 
-import { openAiEvents } from "./event-openai.ts";
-import { webhookOptions, type EventWebhook } from "./event-webhook.ts";
+import { openAiEvents } from "./events/openai.ts";
+import { webhookOptions, type EventWebhook } from "./events/webhook.ts";
 import {
   EventReads,
   type EventBackoff,
   type EventCheckContext,
   type EventReadKey,
-} from "./event-reads.ts";
+} from "./events/reads.ts";
 import { Type } from "./index.ts";
 
-export type { EventBackoff, EventCheckContext, EventReadKey } from "./event-reads.ts";
-export type { EventWebhook } from "./event-webhook.ts";
+export type { EventBackoff, EventCheckContext, EventReadKey } from "./events/reads.ts";
+export type { EventWebhook } from "./events/webhook.ts";
 
 /** A page ends at its own cursor, never at the head of the log. */
 export interface EventPage<Data> {

@@ -1,4 +1,4 @@
-import { sanitizeLine } from "./escapes.ts";
+import { sanitizeLine } from "../escapes.ts";
 
 /** Session state available to an event subscription in either host. */
 export interface EventContext {

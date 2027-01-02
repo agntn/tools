@@ -4,7 +4,7 @@ import { EventsExtension } from "@modelcontextprotocol/server/ext/events";
 import { expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 
-import { EventsUnavailableError, readEventStream } from "../src/event-stream.ts";
+import { EventsUnavailableError, readEventStream } from "../src/events/stream.ts";
 import { createMcpServer, type McpExtensionOptions } from "../src/mcp.ts";
 import { serveStdio } from "../src/stdio.ts";
 import { echo, serverInfo } from "./fixtures/demo.ts";

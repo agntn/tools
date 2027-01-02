@@ -14,7 +14,7 @@ import {
   type EventContext,
   type EventHost,
   type OmpEventHost,
-} from "../src/event-host.ts";
+} from "../src/events/host.ts";
 
 it("accepts both extension APIs and the contexts their handlers receive", () => {
   expectTypeOf<PiExtensionAPI>().toExtend<EventHost>();
