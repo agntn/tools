@@ -5,10 +5,9 @@ import {
   SdkError,
   SdkErrorCode,
 } from "@modelcontextprotocol/client";
-import {
-  type EventsClientExtension,
-  EventsError,
-  type EventSubscription,
+import type {
+  EventsClientExtension,
+  EventSubscription,
 } from "@modelcontextprotocol/client/ext/events";
 
 interface StreamOptions {
@@ -31,11 +30,37 @@ export class EventsUnavailableError extends Error {
   override readonly name = "EventsUnavailableError";
 }
 
-function unavailable(error: unknown) {
-  if (error instanceof EventsError)
-    return error.kind === "notFound" || error.kind === "unsupported";
-  if (error instanceof SdkError) return error.code === SdkErrorCode.CapabilityNotSupported;
-  return error instanceof ProtocolError && error.code === ProtocolErrorCode.MethodNotFound;
+export async function eventsSdk() {
+  try {
+    /** SDK 2.4 and 2.5 serve Skills but don't export Events. */
+    return await import("@modelcontextprotocol/client/ext/events");
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ERR_PACKAGE_PATH_NOT_EXPORTED"
+    ) {
+      throw new EventsUnavailableError(
+        "Install @modelcontextprotocol/client 2.6 or newer in the 2.x series to follow MCP events.",
+      );
+    }
+    throw error;
+  }
+}
+
+async function refusal(error: unknown) {
+  const missing = "This server doesn't offer the requested MCP event.";
+  if (error instanceof SdkError && error.code === SdkErrorCode.CapabilityNotSupported)
+    return missing;
+  if (!(error instanceof ProtocolError)) return undefined;
+  if (error.code === ProtocolErrorCode.MethodNotFound) return missing;
+  if (error.code === ProtocolErrorCode.InvalidParams)
+    return "Check the arguments for this MCP event.";
+  const { EventsError } = await eventsSdk();
+  if (!(error instanceof EventsError) || error.kind === "resourceExhausted") return undefined;
+  if (error.kind === "forbidden")
+    return "Access denied. Check your permissions before following this MCP event again.";
+  return missing;
 }
 
 async function consume(
@@ -106,8 +131,8 @@ export async function readEventStream(options: StreamOptions): Promise<void> {
   } catch (error) {
     if (options.signal.aborted) return;
     if (error instanceof SdkError && error.code === SdkErrorCode.ConnectionClosed) return;
-    if (unavailable(error))
-      throw new EventsUnavailableError("Event type unavailable on this server");
+    const message = await refusal(error);
+    if (message) throw new EventsUnavailableError(message);
     throw error;
   }
 }

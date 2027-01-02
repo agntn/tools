@@ -12,6 +12,8 @@ import { echo, serverInfo } from "./fixtures/demo.ts";
 function forum() {
   const comments: string[] = [];
   const cursors: (string | null)[] = [];
+  const pages: string[][] = [];
+  const access = { denied: false };
   const servers: { close: () => Promise<void> }[] = [];
   const event = defineEvent({
     name: "issue.comment",
@@ -20,19 +22,22 @@ function forum() {
     input: Type.Object({ issue: Type.Integer(), privateFilter: Type.String() }),
     payload: Type.Object({ url: Type.String() }),
     check({ issue }, { cursor }) {
+      if (access.denied) return { forbidden: true };
       cursors.push(cursor);
       const start = cursor === null ? comments.length : Number(cursor);
+      const page = comments.slice(start);
+      pages.push(page);
       return {
         cursor: String(comments.length),
-        events: comments
-          .slice(start)
-          .map((id) => ({ eventId: id, data: { url: `/issues/${issue}#${id}` } })),
+        events: page.map((id) => ({ eventId: id, data: { url: `/issues/${issue}#${id}` } })),
       };
     },
   });
   return {
     comments,
     cursors,
+    pages,
+    access,
     servers,
     options: {
       namespace: "forum",
@@ -99,14 +104,70 @@ describe.each([
     const closed = vi.fn();
     writer.onclose = closed;
     const opened = Promise.withResolvers<InMemoryTransport>();
-    const watches = register(s.host, { ...forum().options, transport: () => opened.promise });
+    const opening = Promise.withResolvers<void>();
+    const watches = register(s.host, {
+      ...forum().options,
+      transport: () => {
+        opening.resolve();
+        return opened.promise;
+      },
+    });
     await s.emit("session_start");
     watches.subscribe("42");
+    await opening.promise;
     const cancelled = watches.unsubscribe("42");
     opened.resolve(reader);
     await cancelled;
     expect(closed).toHaveBeenCalledOnce();
     expect(s.notify).not.toHaveBeenCalled();
+  });
+
+  it("releases the previous connection before reopening the branch", async ({ onTestFinished }) => {
+    const s = session();
+    const f = forum();
+    const [reader, writer] = InMemoryTransport.createLinkedPair();
+    const order: string[] = [];
+    writer.onclose = () => {
+      order.push("closed");
+    };
+    const pending = Promise.withResolvers<InMemoryTransport>();
+    const watches = register(s.host, {
+      ...f.options,
+      transport() {
+        order.push("open");
+        return order.length === 1 ? pending.promise : f.options.transport();
+      },
+    });
+    onTestFinished(() => s.emit("session_shutdown"));
+    await s.emit("session_start");
+    watches.subscribe("42");
+    await vi.waitFor(() => expect(order).toEqual(["open"]));
+    const switching = s.emit("session_tree");
+    pending.resolve(reader);
+    await switching;
+    await vi.waitFor(() => expect(f.cursors).toContain("0"));
+    expect(order).toEqual(["open", "closed", "open"]);
+  });
+
+  it("lets a user retry after a refusal without forgetting the cursor", async ({
+    onTestFinished,
+  }) => {
+    const s = session();
+    const f = forum();
+    const watches = register(s.host, f.options);
+    onTestFinished(() => s.emit("session_shutdown"));
+    await s.emit("session_start");
+    watches.subscribe("42");
+    await vi.waitFor(() => expect(f.cursors).toContain("0"));
+    await s.emit("session_shutdown");
+    f.access.denied = true;
+    await s.emit("session_start");
+    await vi.waitFor(() => expect(s.notify.mock.calls.at(-1)?.[0]).toContain("Access denied"));
+    f.access.denied = false;
+    f.comments.push("retry");
+    watches.subscribe("42");
+    await vi.waitFor(() => expect(s.urls()[0]).toContain("#retry"));
+    expect(f.servers).toHaveLength(3);
   });
 
   it("changes delivery on the same watch and remembers it across a branch switch", async ({
@@ -121,9 +182,12 @@ describe.each([
     await vi.waitFor(() => expect(f.cursors).toContain("0"));
     watches.subscribe("42", "wake");
     expect(f.servers).toHaveLength(1);
-    await s.emit(register === registerOmpEvents ? "session_switch" : "session_tree", {
-      isIdle: () => false,
+    const switchBranch = register === registerOmpEvents ? "session_switch" : "session_tree";
+    await s.emit(switchBranch, {
+      sessionManager: { getBranch: () => [], getSessionId: () => "elsewhere" },
     });
+    expect(f.servers).toHaveLength(1);
+    await s.emit(switchBranch, { isIdle: () => false });
     f.comments.push("busy");
     await vi.waitFor(() => expect(s.sendMessage).toHaveBeenCalledOnce());
     expect(s.sendMessage.mock.calls[0]?.[1]).toEqual({ triggerTurn: true, deliverAs: "followUp" });
@@ -153,6 +217,7 @@ describe.each([
     await s.emit("session_tree");
     await vi.waitFor(() => expect(s.urls()[1]).toContain("/issues/42#second"));
     expect(f.cursors[0]).toBe("1");
+    expect(f.pages).toContainEqual(["first", "second"]);
     expect(s.urls()).toHaveLength(2);
     expect(s.sendMessage).not.toHaveBeenCalled();
     await watches.unsubscribe("42");
@@ -186,6 +251,7 @@ describe.each([
     const watches = register(s.host, f.options);
     await s.emit("session_start");
     watches.subscribe("42", "wake");
+    await vi.waitFor(() => expect(f.servers).toHaveLength(1));
     await s.emit("session_shutdown");
     await s.emit("session_start", { mode: "print", hasUI: false });
     expect(() => watches.subscribe("42")).toThrow(/interactive/);

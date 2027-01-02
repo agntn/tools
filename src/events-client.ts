@@ -1,7 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Client, type Transport } from "@modelcontextprotocol/client";
-import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 
 import {
   deliverEvent,
@@ -10,7 +9,7 @@ import {
   type EventHost,
   type OmpEventHost,
 } from "./event-host.ts";
-import { EventsUnavailableError, readEventStream } from "./event-stream.ts";
+import { eventsSdk, EventsUnavailableError, readEventStream } from "./event-stream.ts";
 
 export type EventMode = "notify" | "context" | "wake";
 
@@ -79,6 +78,8 @@ async function open(
   transport: EventClientOptions["transport"],
   request: { readonly id: string; readonly signal: AbortSignal },
 ) {
+  const { EventsClientExtension } = await eventsSdk();
+  request.signal.throwIfAborted();
   const events = new EventsClientExtension();
   const client = new Client(
     { name: "agntn-tools", version: "1" },
@@ -115,7 +116,7 @@ async function listen({ ctx, signal, read }: Listener) {
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof EventsUnavailableError) {
-        ctx.ui.notify("This server doesn't offer the requested MCP event.", "warning");
+        ctx.ui.notify(error.message, "warning");
         return;
       }
     }
@@ -135,6 +136,8 @@ function sessions(host: EventHost, options: EventClientOptions) {
     { stop: () => Promise<void>; change: (mode: EventMode) => void }
   >();
   let current: EventContext | undefined;
+  let closing = Promise.resolve();
+  let generation = 0;
 
   function start(
     ctx: EventContext,
@@ -161,7 +164,8 @@ function sessions(host: EventHost, options: EventClientOptions) {
       signal,
       async read() {
         const source = options.resolve(id);
-        if (!source) throw new EventsUnavailableError();
+        if (!source)
+          throw new EventsUnavailableError("Unknown MCP watch. Check the subscription ID.");
         await readEventStream({
           ...source,
           signal,
@@ -180,6 +184,8 @@ function sessions(host: EventHost, options: EventClientOptions) {
           },
         });
       },
+    }).finally(() => {
+      if (!signal.aborted) running.delete(id);
     });
     running.set(id, {
       change(next) {
@@ -194,20 +200,22 @@ function sessions(host: EventHost, options: EventClientOptions) {
     });
   }
 
-  async function shutdown() {
+  function shutdown() {
+    generation++;
     current = undefined;
-    const closing = Array.from(running.values(), (watch) => watch.stop());
+    const pending = Array.from(running.values(), (watch) => watch.stop());
     running.clear();
-    await Promise.all(closing);
+    closing = Promise.all([closing, ...pending]).then(() => undefined);
+    return closing;
   }
 
-  function resume(_: unknown, ctx: EventContext) {
-    const closing = shutdown();
-    if (isInteractive(ctx)) {
-      current = ctx;
-      for (const saved of restore(ctx, key).values()) start(ctx, saved);
-    }
-    return closing;
+  async function resume(_: unknown, ctx: EventContext) {
+    const stopped = shutdown();
+    const turn = generation;
+    await stopped;
+    if (turn !== generation || !isInteractive(ctx)) return;
+    current = ctx;
+    for (const saved of restore(ctx, key).values()) start(ctx, saved);
   }
 
   host.on("session_start", resume);
@@ -221,16 +229,17 @@ function sessions(host: EventHost, options: EventClientOptions) {
         throw new TypeError("Expected a watch ID and notify, context or wake");
       const previous = running.get(id);
       if (previous) return previous.change(mode);
-      const checkpoint = { id, mode, cursor: null };
+      const saved = restore(current, key).get(id);
+      const checkpoint = { id, mode, cursor: saved ? saved.checkpoint.cursor : null };
       host.appendEntry(key, checkpoint);
-      start(current, { checkpoint, seen: new Set<string>() });
+      start(current, { checkpoint, seen: saved ? saved.seen : new Set<string>() });
     },
     async unsubscribe(id) {
       const watch = running.get(id);
-      if (!watch) return;
-      running.delete(id);
+      if (!current || (!watch && !restore(current, key).has(id))) return;
       host.appendEntry(key, id);
-      await watch.stop();
+      running.delete(id);
+      await watch?.stop();
     },
   };
   return { resume, watches };
