@@ -6,6 +6,11 @@ import type { Client } from "@modelcontextprotocol/client";
 import { toAiTool, toAiTools } from "../../dist/ai.mjs";
 import { createCli } from "../../dist/cli.mjs";
 import { createEventExtensions, defineEvent } from "../../dist/events.mjs";
+import {
+  registerOmpEvents,
+  registerPiEvents,
+  type EventClientOptions,
+} from "../../dist/events-client.mjs";
 import { toH3Tools } from "../../dist/h3.mjs";
 import { toNitroTools } from "../../dist/nitro.mjs";
 import { createHttpHandler } from "../../dist/http.mjs";
@@ -85,6 +90,7 @@ const extensions = createEventExtensions([
 ]);
 
 declare const client: Client;
+declare const watches: EventClientOptions;
 declare const pi: Parameters<typeof registerPiTools>[0];
 declare const omp: Parameters<typeof registerOmpTools>[0];
 declare const ompOptions: Parameters<typeof registerOmpTools>[2];
@@ -108,6 +114,8 @@ export const surfaces = [
   toAiTool(repeat),
   toAiTools(tools),
   createCli({ ...info, tools }),
+  registerPiEvents(pi, watches),
+  registerOmpEvents(omp, watches),
   registerMcpSkills(pi, { demo: client }),
   registerMcpSkills(omp, { demo: client }),
   registerPiTools(pi, tools),

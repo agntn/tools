@@ -41,6 +41,10 @@
       "types": "./dist/events.d.mts",
       "import": "./dist/events.mjs"
     },
+    "./events-client": {
+      "types": "./dist/events-client.d.mts",
+      "import": "./dist/events-client.mjs"
+    },
     "./h3": {
       "types": "./dist/h3.d.mts",
       "import": "./dist/h3.mjs"
