@@ -6,7 +6,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 
-import { createEventExtensions, defineEvent } from "../src/events.ts";
+import { createEventExtensions, createEventRegistry, defineEvent } from "../src/events.ts";
 import { Type } from "../src/index.ts";
 import { composeMcpPackages } from "../src/mcp-packages.ts";
 import { createMcpServer, type McpExtensionOptions } from "../src/mcp.ts";
@@ -149,6 +149,79 @@ it("aborts after the last stream leaves but keeps a late rate limit", async ({
     code: -32025,
     data: { retryAfterMs: 59_000 },
   });
+});
+
+it("offers webhooks only to signed-in readers when the host opts in", async () => {
+  const event = defineEvent({ ...source, check: () => ({ events: [], cursor: "0" }) });
+  const extensions = createEventExtensions([event], {
+    getPrincipal: ({ http }) => http?.authInfo?.clientId || null,
+    webhook: { ttlMs: 60_000, sender: () => Promise.resolve({ status: 200, body: "" }) },
+  });
+  await using member = await open(extensions, "alice");
+  await using guest = await open(extensions, "");
+  expect((await member.feed.list()).events).toMatchObject([
+    { delivery: ["poll", "push", "webhook"] },
+  ]);
+  expect((await guest.feed.list()).events).toMatchObject([{ delivery: ["poll", "push"] }]);
+});
+
+it("shares scheduled checks with live polls but not with another principal", async () => {
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const readers: (string | null)[] = [];
+  const event = defineEvent({
+    ...source,
+    share: () => view,
+    async check(_, { principal }) {
+      readers.push(principal);
+      started.resolve();
+      await resume.promise;
+      if (principal !== "alice") return { forbidden: true };
+      return { retryAfterMs: 60_000 };
+    },
+  });
+  const registry = createEventRegistry([event], {
+    getPrincipal: ({ http }) => http?.authInfo?.clientId ?? null,
+  });
+  const [watch] = registry.sources;
+  expect(watch).toMatchObject({
+    name: source.name,
+    inputSchema: source.input,
+    payloadSchema: source.payload,
+    history: "replayable",
+  });
+  if (!watch) throw new Error("Missing registered source");
+  const ctx = {
+    principal: "alice",
+    cursor: "0",
+    maxEvents: 100,
+    signal: AbortSignal.timeout(5000),
+  };
+  await expect(watch.check({}, ctx)).rejects.toThrow("Invalid event arguments");
+  await using alice = await open(registry.extensions, "alice");
+  const live = alice.poll();
+  await started.promise;
+  const scheduled = watch.check(subscription.arguments, ctx);
+  const denied = watch.check(subscription.arguments, { ...ctx, principal: "bob" });
+  resume.resolve();
+  await expect(live).rejects.toMatchObject({ code: -32025 });
+  expect(await scheduled).toEqual({ retryAfterMs: 60_000 });
+  expect(await denied).toEqual({ forbidden: true });
+  expect(await watch.check(subscription.arguments, { ...ctx, cursor: "1" })).toHaveProperty(
+    "retryAfterMs",
+  );
+  expect(readers).toEqual(["alice", "bob"]);
+});
+
+it("requires an authenticated host and explicit egress for webhook delivery", () => {
+  const webhook = { ttlMs: 60_000, sender: () => Promise.resolve({ status: 200, body: "" }) };
+  expect(() => createEventExtensions([], { webhook })).toThrow("getPrincipal");
+  expect(() =>
+    createEventExtensions([], {
+      getPrincipal: () => "alice",
+      webhook: { ...webhook, sender: null as never },
+    }),
+  ).toThrow("public HTTPS sender");
 });
 
 it("keeps principals, visibility, pages and unknown scopes apart", async () => {

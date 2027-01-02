@@ -8,8 +8,8 @@ import {
   type EventContext,
   type EventHost,
   type OmpEventHost,
-} from "./event-host.ts";
-import { eventsSdk, EventsUnavailableError, readEventStream } from "./event-stream.ts";
+} from "./events/host.ts";
+import { eventsSdk, EventsUnavailableError, readEventStream } from "./events/stream.ts";
 
 export type EventMode = "notify" | "context" | "wake";
 

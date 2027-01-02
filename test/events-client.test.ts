@@ -1,7 +1,7 @@
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { EventContext, OmpEventHost, TurnContext } from "../src/event-host.ts";
+import type { EventContext, OmpEventHost, TurnContext } from "../src/events/host.ts";
 import { createEventExtensions, defineEvent } from "../src/events.ts";
 import { registerOmpEvents, registerPiEvents } from "../src/events-client.ts";
 import { Type } from "../src/index.ts";
