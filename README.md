@@ -84,6 +84,18 @@ console.log(await client.callTool({ name: "text_slug", arguments: { txt: "Hello,
 
 The typo never reached `execute`. The model gets told what it did wrong and what the tool takes. Pi, OMP and the AI SDK hand it the same two lines, only through their own error channel. [Validation and errors](https://tools.agntn.dev/guide/validation) has the table.
 
+HTTP 200 is a poor witness. The next SSE frame can still be a JSON-RPC error. Pass `traffic: { observe: console.log }` in the third argument to `createMcpServer` to see requests, replies, notifications, cancellations and disconnects on HTTP or stdio. Leave it out to record nothing.
+
+The observer sees what reaches the server. The SDK handles `subscriptions/listen` itself in `createMcpHandler` and `serveStdio`, outside that view. On `WebStandardStreamableHTTPServerTransport`, cancelling an SSE response reports `disconnect` for its requests. The transport can still serve another request.
+
+For history, import `createMcpTrafficHistory` from `@agntn/tools/mcp`. Give `const history = createMcpTrafficHistory(database, scope)` a D1 client from `@agntn/databases` and a scope from your authentication layer. Pass `{ traffic: history }` and call `await history.flush()` before reading `await history.list()`.
+
+On Workers, create a history per HTTP request. Share the database, not the write queue. A stalled write would otherwise hold up the next request's `flush()`.
+
+On shutdown, stop accepting work and `await server.close()` first. That writes one last frame. Then `await history.flush()` before closing storage or exiting.
+
+Each connection gets a fresh ID. Request numbers are local aliases, so a client can't slip a private URL into the log as a string ID. No headers, arguments, results or error messages go into history.
+
 ## 🤖 Hosts
 
 | Host     | Adapter                                              | Peer                              |
